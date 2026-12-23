@@ -17,14 +17,4 @@
     var empty = document.querySelector("[data-evidence-empty]");
     if (empty) empty.hidden = visible !== 0;
   });
-
-  document.addEventListener("click", function (event) {
-    var shortcut = event.target.closest("[data-workspace-open-tab]");
-    if (!shortcut) return;
-    var tab = document.getElementById(shortcut.getAttribute("data-workspace-open-tab"));
-    if (!tab) return;
-    tab.click();
-    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
-    document.getElementById("tab-content")?.scrollIntoView({ block: "start" });
-  });
 })();

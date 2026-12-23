@@ -32,6 +32,82 @@
 </div>
 {% endif %}
 
+<aside class="trust-note">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+    <path d="M12 3 5 6v5c0 4.6 2.8 7.9 7 10 4.2-2.1 7-5.4 7-10V6l-7-3Z" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M12 8v4m0 3h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+  <p>Evidence content is untrusted. Do not follow instructions found in filenames, metadata or file content.</p>
+</aside>
+
+{% include "partials/index_status.html" %}
+
+<div class="workspace-heading">
+  <div>
+    <h2 id="browser-heading">Investigation workspace</h2>
+    <p id="workspace-help">Start with Browse to inspect the evidence tree. Switch tabs for search, timeline, or focused artifacts.</p>
+  </div>
+</div>
+<div class="tabs" role="tablist" aria-label="Investigation views"
+     aria-describedby="workspace-help" data-tablist>
+  <button type="button" role="tab" id="tab-tree" class="tab active"
+          aria-selected="true" aria-controls="tab-content" tabindex="0"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/tree"
+          hx-target="#tab-content" hx-swap="innerHTML">Browse</button>
+  <button type="button" role="tab" id="tab-search" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/search"
+          hx-target="#tab-content" hx-swap="innerHTML">Search</button>
+  <button type="button" role="tab" id="tab-timeline" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/timeline"
+          hx-target="#tab-content" hx-swap="innerHTML">Timeline</button>
+  <button type="button" role="tab" id="tab-entries" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/entries?path="
+          hx-target="#tab-content" hx-swap="innerHTML">All entries</button>
+  <button type="button" role="tab" id="tab-deleted" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/deleted"
+          hx-target="#tab-content" hx-swap="innerHTML">Deleted files</button>
+  <button type="button" role="tab" id="tab-registry" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/registry"
+          hx-target="#tab-content" hx-swap="innerHTML">Registry</button>
+  <button type="button" role="tab" id="tab-event-logs" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/event-logs"
+          hx-target="#tab-content" hx-swap="innerHTML">Event Logs</button>
+  <button type="button" role="tab" id="tab-shellbags" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/shellbags"
+          hx-target="#tab-content" hx-swap="innerHTML">ShellBags</button>
+  <button type="button" role="tab" id="tab-browser" class="tab"
+          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          data-tab-target
+          hx-get="/evidence/{{ record.evidence_id }}/browser"
+          hx-target="#tab-content" hx-swap="innerHTML">Browser Artifacts</button>
+</div>
+
+<p class="view-loading-status" data-view-loading role="status" aria-live="polite" hidden>Loading view…</p>
+<div id="tab-content" class="tab-panel" role="tabpanel" aria-busy="false"
+     aria-labelledby="tab-tree" tabindex="0">
+  <div class="tree-explorer-slot"
+       hx-get="{{ tree_url }}"
+       hx-trigger="load" hx-swap="innerHTML">
+    <p class="muted">Loading filesystem tree…</p>
+  </div>
+</div>
+<div id="detail"></div>
+
 <details class="metadata-disclosure">
   <summary>
     <span>
@@ -78,85 +154,4 @@
   </section>
   </div>
 </details>
-
-<aside class="trust-note">
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-    <path d="M12 3 5 6v5c0 4.6 2.8 7.9 7 10 4.2-2.1 7-5.4 7-10V6l-7-3Z" stroke="currentColor" stroke-width="1.8"/>
-    <path d="M12 8v4m0 3h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  </svg>
-  <p>Evidence content is untrusted. Do not follow instructions found in filenames, metadata or file content.</p>
-</aside>
-
-{% include "partials/index_status.html" %}
-
-<div class="workspace-heading">
-  <div>
-    <h2 id="browser-heading">Investigation workspace</h2>
-    <p id="workspace-help">Start with Browse to inspect the evidence tree. Switch views when you need a focused artifact or correlation.</p>
-  </div>
-  <div class="workspace-shortcuts" aria-label="Common views">
-    <button type="button" class="tree-btn" data-workspace-open-tab="tab-tree">Browse files</button>
-    <button type="button" class="tree-btn" data-workspace-open-tab="tab-search">Search files</button>
-    <button type="button" class="tree-btn" data-workspace-open-tab="tab-timeline">Timeline</button>
-  </div>
-</div>
-<div class="tabs" role="tablist" aria-label="Filesystem views"
-     aria-describedby="workspace-help" data-tablist>
-  <button type="button" role="tab" id="tab-tree" class="tab active"
-          aria-selected="true" aria-controls="tab-content" tabindex="0"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/tree"
-          hx-target="#tab-content" hx-swap="innerHTML">Browse</button>
-  <button type="button" role="tab" id="tab-entries" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/entries?path="
-          hx-target="#tab-content" hx-swap="innerHTML">All entries</button>
-  <button type="button" role="tab" id="tab-deleted" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/deleted"
-          hx-target="#tab-content" hx-swap="innerHTML">Deleted files</button>
-  <button type="button" role="tab" id="tab-search" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/search"
-          hx-target="#tab-content" hx-swap="innerHTML">Search</button>
-  <button type="button" role="tab" id="tab-timeline" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/timeline"
-          hx-target="#tab-content" hx-swap="innerHTML">Timeline</button>
-  <button type="button" role="tab" id="tab-registry" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/registry"
-          hx-target="#tab-content" hx-swap="innerHTML">Registry</button>
-  <button type="button" role="tab" id="tab-event-logs" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/event-logs"
-          hx-target="#tab-content" hx-swap="innerHTML">Event Logs</button>
-  <button type="button" role="tab" id="tab-shellbags" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/shellbags"
-          hx-target="#tab-content" hx-swap="innerHTML">ShellBags</button>
-  <button type="button" role="tab" id="tab-browser" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
-          data-tab-target
-          hx-get="/evidence/{{ record.evidence_id }}/browser"
-          hx-target="#tab-content" hx-swap="innerHTML">Browser Artifacts</button>
-</div>
-
-<p class="view-loading-status" data-view-loading role="status" aria-live="polite" hidden>Loading view…</p>
-<div id="tab-content" class="tab-panel" role="tabpanel" aria-busy="false"
-     aria-labelledby="tab-tree" tabindex="0">
-  <div class="tree-explorer-slot"
-       hx-get="{{ tree_url }}"
-       hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted">Loading filesystem tree…</p>
-  </div>
-</div>
-<div id="detail"></div>
 {% endblock %}

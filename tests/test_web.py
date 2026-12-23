@@ -944,6 +944,24 @@ class FakeIndexStore:
         return list(self.rows)
 
 
+def test_index_warnings_stay_visible_outside_collapsed_diagnostics(tmp_path: Path) -> None:
+    status = make_index_status(
+        "incomplete",
+        entries_indexed=10,
+        parse_errors=2,
+        warning="Filesystem index is incomplete; results may be missing entries.",
+    )
+    client = make_fake_client(tmp_path, status=status)[0]
+    response = client.get(f"/evidence/{EVIDENCE_ID}")
+    text = response.text
+    assert response.status_code == 200
+    assert '<details class="index-diagnostics">' in text
+    assert '<details class="index-diagnostics" open' not in text
+    assert text.index("Filesystem index is incomplete; results may be missing entries.") < text.index(
+        '<details class="index-diagnostics">'
+    )
+
+
 def test_index_card_lists_skipped_fls_lines(tmp_path: Path) -> None:
     status = make_index_status(
         "incomplete",

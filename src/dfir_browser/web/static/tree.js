@@ -206,19 +206,73 @@
   };
 
   Tree.prototype.bindSplitter = function () {
+    var self = this;
     var split = this.root.querySelector("[data-tree-split]");
     var resizer = this.root.querySelector("[data-tree-resizer]");
+    var pane = this.root.querySelector("#tree-pane");
     if (!split || !resizer) return;
-    function setWidth(px) {
-      var max = Math.max(260, split.clientWidth - 280);
-      var value = Math.max(220, Math.min(px, max));
-      split.style.setProperty("--tree-width", value + "px");
+    var MIN = 240;
+    var DETAIL_MIN = 320;
+    var STEP = 24;
+    var widthKey = this.stateKey + ".width";
+    function limits() {
+      var available = split.clientWidth || 0;
+      var gutter = resizer.getBoundingClientRect().width || 10;
+      return { min: MIN, max: Math.max(MIN, available - gutter - DETAIL_MIN) };
     }
+    function setWidth(px, persist) {
+      var bounds = limits();
+      var value = Math.round(Math.max(bounds.min, Math.min(px, bounds.max)));
+      split.style.setProperty("--tree-width", value + "px");
+      resizer.setAttribute("aria-valuemin", String(bounds.min));
+      resizer.setAttribute("aria-valuemax", String(bounds.max));
+      resizer.setAttribute("aria-valuenow", String(value));
+      if (!persist) return;
+      var store = self.storage();
+      if (!store) return;
+      try {
+        store.setItem(widthKey, String(value));
+      } catch (err) {
+        /* storage unavailable */
+      }
+    }
+    function currentWidth() {
+      var applied = parseInt(
+        split.style.getPropertyValue("--tree-width"),
+        10
+      );
+      if (Number.isInteger(applied) && applied > 0) return applied;
+      if (pane) {
+        var measured = Math.round(pane.getBoundingClientRect().width);
+        if (measured > 0) return measured;
+      }
+      return 340;
+    }
+    var stored = null;
+    var store = self.storage();
+    if (store) {
+      try {
+        stored = parseInt(store.getItem(widthKey) || "", 10);
+      } catch (err) {
+        stored = null;
+      }
+    }
+    setWidth(Number.isInteger(stored) && stored > 0 ? stored : currentWidth(), false);
+
     var dragging = false;
+    function finishDrag() {
+      dragging = false;
+      document.body.classList.remove("tree-resizing");
+    }
     resizer.addEventListener("pointerdown", function (event) {
+      if (event.button !== undefined && event.button !== 0) return;
       dragging = true;
       if (resizer.setPointerCapture) {
-        resizer.setPointerCapture(event.pointerId);
+        try {
+          resizer.setPointerCapture(event.pointerId);
+        } catch (err) {
+          /* capture optional */
+        }
       }
       document.body.classList.add("tree-resizing");
       event.preventDefault();
@@ -226,20 +280,29 @@
     window.addEventListener("pointermove", function (event) {
       if (!dragging) return;
       var rect = split.getBoundingClientRect();
-      setWidth(event.clientX - rect.left);
+      setWidth(event.clientX - rect.left, false);
     });
     window.addEventListener("pointerup", function () {
-      dragging = false;
-      document.body.classList.remove("tree-resizing");
+      if (!dragging) return;
+      setWidth(currentWidth(), true);
+      finishDrag();
+    });
+    window.addEventListener("pointercancel", function () {
+      if (dragging) finishDrag();
     });
     resizer.addEventListener("keydown", function (event) {
-      var current =
-        parseInt(split.style.getPropertyValue("--tree-width"), 10) || 300;
+      var current = currentWidth();
       if (event.key === "ArrowLeft") {
-        setWidth(current - 20);
+        setWidth(current - STEP, true);
         event.preventDefault();
       } else if (event.key === "ArrowRight") {
-        setWidth(current + 20);
+        setWidth(current + STEP, true);
+        event.preventDefault();
+      } else if (event.key === "Home") {
+        setWidth(MIN, true);
+        event.preventDefault();
+      } else if (event.key === "End") {
+        setWidth(limits().max, true);
         event.preventDefault();
       }
     });

@@ -1,95 +1,102 @@
-<details class="card index-status" id="index-status"
-  {% if not status.complete or error %}open{% endif %}
+<section class="card index-status" id="index-status"
+  aria-labelledby="index-status-heading"
   {% if status.status == "running" %}
   hx-get="/evidence/{{ status.evidence_id }}/index/status"
   hx-trigger="every 2s"
   hx-swap="outerHTML"
   {% endif %}>
-  <summary class="index-status-summary">
-  <div class="detail-head">
-    <h2>Filesystem index</h2>
-    <span class="badge {% if status.complete %}ok{% elif status.status in ('failed', 'interrupted') %}deleted{% else %}unalloc{% endif %}">
-      {{ status.status }}
-    </span>
-    {% if status.stale %}<span class="badge deleted">stale</span>{% endif %}
-    {% if status.complete %}<span class="badge ok">complete</span>{% else %}<span class="badge unalloc">incomplete</span>{% endif %}
+  <div class="index-status-head">
+    <div class="detail-head">
+      <h2 id="index-status-heading">Filesystem index</h2>
+      <span class="badge {% if status.complete %}ok{% elif status.status in ('failed', 'interrupted') %}deleted{% else %}unalloc{% endif %}">
+        {{ status.status }}
+      </span>
+      {% if status.stale %}<span class="badge deleted">stale</span>{% endif %}
+      {% if status.complete %}<span class="badge ok">complete</span>{% else %}<span class="badge unalloc">incomplete</span>{% endif %}
+    </div>
+    <p class="index-status-glance">
+      {{ status.entries_indexed }} entries indexed{% if status.parse_errors %} &middot; {{ status.parse_errors }} parse errors{% endif %}{% if status.completed_at %} &middot; completed {{ status.completed_at }}{% endif %}
+    </p>
   </div>
-  <span class="index-status-toggle" aria-hidden="true">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-      <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-  </span>
-  </summary>
-  <div class="index-status-body">
 
   {% if error %}
-  <div class="alert error" role="alert">{{ error }}</div>
+  <div class="alert error index-status-alert" role="alert">{{ error }}</div>
   {% endif %}
   {% if status.warning %}
-  <div class="alert warn">{{ status.warning }}</div>
+  <div class="alert warn index-status-alert" role="status">{{ status.warning }}</div>
   {% endif %}
   {% if status.error_message %}
-  <div class="alert error">
+  <div class="alert error index-status-alert" role="alert">
     <code>{{ status.error_code or "error" }}</code>: {{ status.error_message }}
   </div>
   {% endif %}
 
-  <div class="summary-grid">
-    <div class="stat"><span class="stat-label">Entries seen</span><span class="stat-value">{{ status.entries_seen }}</span></div>
-    <div class="stat"><span class="stat-label">Entries indexed</span><span class="stat-value">{{ status.entries_indexed }}</span></div>
-    <div class="stat"><span class="stat-label">Deleted files</span><span class="stat-value">{{ status.deleted_files }}</span></div>
-    <div class="stat"><span class="stat-label">Deleted dirs</span><span class="stat-value">{{ status.deleted_directories }}</span></div>
-    <div class="stat"><span class="stat-label">Parse errors</span><span class="stat-value">{{ status.parse_errors }}</span></div>
-    <div class="stat"><span class="stat-label">Elapsed</span><span class="stat-value">{{ "%.1f"|format(status.elapsed_seconds or 0) }}s</span></div>
-  </div>
+  <details class="index-diagnostics">
+    <summary>
+      <span>Diagnostics, logs &amp; index actions</span>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+        <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </summary>
+    <div class="index-status-body">
 
-  <dl>
-    <dt>Allocated files / dirs</dt><dd>{{ status.allocated_files }} / {{ status.allocated_directories }}</dd>
-    {% if status.current_path %}<dt>Current path</dt><dd><code>{{ status.current_path }}</code></dd>{% endif %}
-    <dt>Started</dt><dd>{{ status.started_at or "" }}</dd>
-    <dt>Completed</dt><dd>{{ status.completed_at or "" }}</dd>
-    <dt>Scanner</dt><dd>{{ status.fls_version or "unknown" }} &middot; schema {{ status.index_schema_version }} &middot; {{ status.scanner_version }}</dd>
-    <dt>Exposure</dt><dd><code>{{ status.raw_exposure_path or "" }}</code></dd>
-  </dl>
+      <div class="summary-grid">
+        <div class="stat"><span class="stat-label">Entries seen</span><span class="stat-value">{{ status.entries_seen }}</span></div>
+        <div class="stat"><span class="stat-label">Entries indexed</span><span class="stat-value">{{ status.entries_indexed }}</span></div>
+        <div class="stat"><span class="stat-label">Deleted files</span><span class="stat-value">{{ status.deleted_files }}</span></div>
+        <div class="stat"><span class="stat-label">Deleted dirs</span><span class="stat-value">{{ status.deleted_directories }}</span></div>
+        <div class="stat"><span class="stat-label">Parse errors</span><span class="stat-value">{{ status.parse_errors }}</span></div>
+        <div class="stat"><span class="stat-label">Elapsed</span><span class="stat-value">{{ "%.1f"|format(status.elapsed_seconds or 0) }}s</span></div>
+      </div>
 
-  {% if status.parse_errors and status.scan_id %}
-  {% set skipped = index_parse_error_lines(status.evidence_id, status.scan_id) %}
-  <details class="raw-block">
-    <summary>Skipped fls lines ({{ status.parse_errors }})</summary>
-    {% if skipped %}
-    <div class="table-wrap">
-      <table class="listing compact">
-        <thead><tr><th>Line</th><th>Reason</th><th>Raw output</th></tr></thead>
-        <tbody>
-          {% for item in skipped %}
-          <tr>
-            <td class="num">{{ item.line_no }}</td>
-            <td class="small-note">{{ item.error }}</td>
-            <td class="small-note"><code>{{ item.raw_line }}</code>{% if item.truncated %}…{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <dl>
+        <dt>Allocated files / dirs</dt><dd>{{ status.allocated_files }} / {{ status.allocated_directories }}</dd>
+        {% if status.current_path %}<dt>Current path</dt><dd><code>{{ status.current_path }}</code></dd>{% endif %}
+        <dt>Started</dt><dd>{{ status.started_at or "" }}</dd>
+        <dt>Completed</dt><dd>{{ status.completed_at or "" }}</dd>
+        <dt>Scanner</dt><dd>{{ status.fls_version or "unknown" }} &middot; schema {{ status.index_schema_version }} &middot; {{ status.scanner_version }}</dd>
+        <dt>Exposure</dt><dd><code>{{ status.raw_exposure_path or "" }}</code></dd>
+      </dl>
+
+      {% if status.parse_errors and status.scan_id %}
+      {% set skipped = index_parse_error_lines(status.evidence_id, status.scan_id) %}
+      <details class="raw-block">
+        <summary>Skipped fls lines ({{ status.parse_errors }})</summary>
+        {% if skipped %}
+        <div class="table-wrap">
+          <table class="listing compact">
+            <thead><tr><th>Line</th><th>Reason</th><th>Raw output</th></tr></thead>
+            <tbody>
+              {% for item in skipped %}
+              <tr>
+                <td class="num">{{ item.line_no }}</td>
+                <td class="small-note">{{ item.error }}</td>
+                <td class="small-note"><code>{{ item.raw_line }}</code>{% if item.truncated %}…{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small-note">
+          These lines could not be turned into index entries. Everything else is
+          searchable.
+        </p>
+        {% else %}
+        <p class="muted small-note">Skipped-line details are not available.</p>
+        {% endif %}
+      </details>
+      {% endif %}
+
+      <form class="form index-form" method="post"
+            action="/evidence/{{ status.evidence_id }}/index"
+            hx-post="/evidence/{{ status.evidence_id }}/index"
+            hx-target="#index-status" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="rebuild" value="1">
+        <button type="submit" {% if status.status == "running" %}disabled{% endif %}>
+          {% if status.found %}Rebuild index{% else %}Build index{% endif %}
+        </button>
+      </form>
     </div>
-    <p class="muted small-note">
-      These lines could not be turned into index entries. Everything else is
-      searchable.
-    </p>
-    {% else %}
-    <p class="muted small-note">Skipped-line details are not available.</p>
-    {% endif %}
   </details>
-  {% endif %}
-
-  <form class="form index-form" method="post"
-        action="/evidence/{{ status.evidence_id }}/index"
-        hx-post="/evidence/{{ status.evidence_id }}/index"
-        hx-target="#index-status" hx-swap="outerHTML">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="rebuild" value="1">
-    <button type="submit" {% if status.status == "running" %}disabled{% endif %}>
-      {% if status.found %}Rebuild index{% else %}Build index{% endif %}
-    </button>
-  </form>
-  </div>
-</details>
+</section>

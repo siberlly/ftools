@@ -454,6 +454,47 @@ def test_tabpanel_labels_follow_active_tab_contract(client) -> None:
     assert "data-active-tab" in js
 
 
+def test_workspace_precedes_details_and_drops_duplicate_shortcuts(client) -> None:
+    html = client.get(f"/evidence/{EVIDENCE}").text
+    assert html.index("Investigation workspace") < html.index("Evidence details")
+    assert "workspace-shortcuts" not in html
+    assert "data-workspace-open-tab" not in html
+    assert '<details class="index-diagnostics">' in html
+    assert '<details class="index-diagnostics" open' not in html
+
+
+def test_single_tab_row_orders_browse_search_timeline(client) -> None:
+    html = client.get(f"/evidence/{EVIDENCE}").text
+    positions = [
+        html.index(f'id="{tab}"')
+        for tab in (
+            "tab-tree",
+            "tab-search",
+            "tab-timeline",
+            "tab-entries",
+            "tab-deleted",
+        )
+    ]
+    assert positions == sorted(positions)
+    assert html.count('role="tab"') == 9
+
+
+def test_tree_resizer_and_long_name_controls_contract(client) -> None:
+    html = tree_html(client)
+    assert 'aria-valuemin="240"' in html
+    assert 'aria-controls="tree-pane"' in html
+    assert 'title="' in html
+    script = client.get("/static/tree.js").text
+    assert "DETAIL_MIN = 320" in script
+    assert "aria-valuenow" in script
+    assert 'event.key === "Home"' in script
+    assert 'event.key === "End"' in script
+    css = client.get("/static/style.css").text
+    assert ".tree-resizer::after" in css
+    assert "font-size: 14.5px" in css
+    assert "width: max-content" in css
+
+
 def test_search_form_enter_contract(client) -> None:
     page = client.get(f"/evidence/{EVIDENCE}/search")
     assert page.status_code == 200

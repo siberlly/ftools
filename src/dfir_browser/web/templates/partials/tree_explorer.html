@@ -66,7 +66,7 @@
                   <rect x="3" y="10" width="10" height="3.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>
                 </svg>
               </span>
-              <span class="tree-name" data-tree-name>{{ tree_root_label }}</span>
+              <span class="tree-name" data-tree-name title="{{ tree_root_label }}">{{ tree_root_label }}</span>
               <span class="tree-badges">
                 <span class="badge ok">allocated</span>
                 <span class="badge kind">volume</span>
@@ -82,7 +82,8 @@
 
     <div class="tree-resizer" data-tree-resizer role="separator"
          aria-orientation="vertical" aria-label="Resize tree panel"
-         tabindex="0"></div>
+         aria-controls="tree-pane" aria-valuemin="240" aria-valuemax="960"
+         aria-valuenow="340" tabindex="0"></div>
 
     <div class="tree-detail" id="tree-detail" aria-live="polite">
       <div class="tree-placeholder">
