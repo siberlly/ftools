@@ -557,19 +557,20 @@ def test_download_copy_returns_full_file(tmp_path):
         services.cleanup()
 
 
-def test_download_rejects_oversized(tmp_path):
+def test_download_streams_full_copy_independent_of_preview_limit(tmp_path):
     payload = b"y" * 2048
     services, record = build_preview_services(
         tmp_path,
         {50010: payload},
-        preview_max_download_bytes=1024,
+        preview_max_bytes=1024,
     )
     stub_preview_extract(services, {50010: payload})
     try:
-        with pytest.raises(PreviewRejected) as exc:
-            services.preview.download_copy(
-                record, entry_id(services, TEXT_PATH)
-            )
-        assert exc.value.code == "preview_download_too_large"
+        path, name, size = services.preview.download_copy(
+            record, entry_id(services, TEXT_PATH)
+        )
+        assert path.read_bytes() == payload
+        assert name == "notes.txt"
+        assert size == len(payload)
     finally:
         services.cleanup()

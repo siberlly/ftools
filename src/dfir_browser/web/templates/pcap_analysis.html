@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Analyze {{ filename }} - DFIR Browser{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ back_url }}">← Back</a>
+<header class="page-header">
+  <div>
+    <h1>Capture analysis</h1>
+    <p class="page-summary"><strong>{{ filename }}</strong> · {{ file_size|filesize }} · PCAP/PCAPNG</p>
+  </div>
+  <a class="tree-btn" href="{{ download_url }}">Download capture</a>
+</header>
+<div class="analysis-page" data-pcap-analysis-url="{{ summary_url }}" data-pcap-hosts-url="{{ hosts_url }}" data-pcap-flows-url="{{ flows_url }}" data-pcap-dns-url="{{ dns_url }}" data-pcap-tls-url="{{ tls_url }}" data-pcap-artifacts-base="{{ artifacts_base }}">
+  <div class="analysis-tabbar" role="tablist" aria-label="Capture analysis sections">
+    <button type="button" role="tab" id="analysis-tab-packets" aria-controls="analysis-panel-packets" aria-selected="true" tabindex="0" data-analysis-tab="packets">Inspect packets</button>
+    <button type="button" role="tab" id="analysis-tab-files" aria-controls="analysis-panel-files" aria-selected="false" tabindex="-1" data-analysis-tab="files">Files</button>
+    <button type="button" role="tab" id="analysis-tab-images" aria-controls="analysis-panel-images" aria-selected="false" tabindex="-1" data-analysis-tab="images">Images</button>
+    <button type="button" role="tab" id="analysis-tab-hosts" aria-controls="analysis-panel-hosts" aria-selected="false" tabindex="-1" data-analysis-tab="hosts">Hosts</button>
+    <button type="button" role="tab" id="analysis-tab-flows" aria-controls="analysis-panel-flows" aria-selected="false" tabindex="-1" data-analysis-tab="flows">Sessions</button>
+    <button type="button" role="tab" id="analysis-tab-messages" aria-controls="analysis-panel-messages" aria-selected="false" tabindex="-1" data-analysis-tab="messages">Messages</button>
+    <button type="button" role="tab" id="analysis-tab-credentials" aria-controls="analysis-panel-credentials" aria-selected="false" tabindex="-1" data-analysis-tab="credentials">Credentials</button>
+    <button type="button" role="tab" id="analysis-tab-parameters" aria-controls="analysis-panel-parameters" aria-selected="false" tabindex="-1" data-analysis-tab="parameters">Parameters</button>
+    <button type="button" role="tab" id="analysis-tab-keywords" aria-controls="analysis-panel-keywords" aria-selected="false" tabindex="-1" data-analysis-tab="keywords">Keywords</button>
+    <button type="button" role="tab" id="analysis-tab-dns" aria-controls="analysis-panel-dns" aria-selected="false" tabindex="-1" data-analysis-tab="dns">DNS</button>
+    <button type="button" role="tab" id="analysis-tab-tls" aria-controls="analysis-panel-tls" aria-selected="false" tabindex="-1" data-analysis-tab="tls">TLS</button>
+    <button type="button" role="tab" id="analysis-tab-overview" aria-controls="analysis-panel-overview" aria-selected="false" tabindex="-1" data-analysis-tab="overview">Overview</button>
+    <button type="button" role="tab" id="analysis-tab-protocols" aria-controls="analysis-panel-protocols" aria-selected="false" tabindex="-1" data-analysis-tab="protocols">Protocols</button>
+    <button type="button" role="tab" id="analysis-tab-sources" aria-controls="analysis-panel-sources" aria-selected="false" tabindex="-1" data-analysis-tab="sources">Top source IPs</button>
+    <button type="button" role="tab" id="analysis-tab-destinations" aria-controls="analysis-panel-destinations" aria-selected="false" tabindex="-1" data-analysis-tab="destinations">Top destination IPs</button>
+    <button type="button" role="tab" id="analysis-tab-summary-flows" aria-controls="analysis-panel-summary-flows" aria-selected="false" tabindex="-1" data-analysis-tab="summary-flows">Top flows</button>
+  </div>
+  <section class="card analysis-packets analysis-tab-panel" id="analysis-panel-packets" role="tabpanel" aria-labelledby="analysis-tab-packets" data-analysis-panel="packets" data-pcap-panel data-pcap-url="{{ packets_url }}">
+  <div class="packet-workbench-heading"><h2>Inspect packets</h2><span class="muted small-note">Select a row to inspect its protocol layers and bytes</span></div>
+  <form data-pcap-filter class="preview-toolbar">
+    <label class="pcap-filter-query">Display filter <input name="query" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="tcp.port == 80 &amp;&amp; ip.src == 192.168.2.1"></label>
+    <button type="submit" class="tree-btn">Apply filter</button>
+  </form>
+  <p class="muted small-note">Wireshark-style filter: protocols (<code>tcp</code>, <code>udp</code>, <code>icmp</code>, <code>http</code>, <code>dns</code>), fields (<code>ip.src</code>, <code>ip.addr</code>, <code>tcp.port</code>, <code>tcp.flags.syn</code>, <code>http.request.uri</code>, <code>dns.qry.name</code>), operators <code>== != &gt; &lt; &gt;= &lt;= contains matches</code>, and <code>&amp;&amp; || !</code> with parentheses.</p>
+  <p class="muted small-note" data-pcap-status role="status" aria-live="polite"></p>
+  <div class="table-wrap packet-list-scroll"><table class="listing compact packet-list"><thead><tr><th>No.</th><th>Time (UTC)</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Length</th><th>Info</th></tr></thead><tbody data-pcap-rows></tbody></table></div>
+  <button type="button" class="tree-btn" data-pcap-next hidden>Continue scanning for matches</button>
+  <div class="packet-inspector" data-packet-inspector data-packets-url="{{ packets_url }}">
+    <div class="packet-inspector-heading"><h3 data-packet-title>Packet details</h3><button type="button" class="tree-btn" data-follow-stream hidden>Follow TCP stream</button></div>
+    <p class="muted small-note" data-packet-status role="status" aria-live="polite">Select a packet in the list above.</p>
+    <div class="packet-panes">
+      <section class="packet-pane" aria-label="Protocol details"><h4>Protocol details</h4><div data-packet-layers class="packet-layers"></div></section>
+      <section class="packet-pane" aria-label="Packet bytes"><h4>Packet bytes · hex / ASCII</h4><pre data-packet-hex class="packet-data"></pre><details class="packet-payload"><summary>Payload as text</summary><pre data-packet-payload class="packet-data"></pre></details></section>
+    </div>
+    <div data-stream-view hidden>
+      <h3>TCP stream</h3>
+      <p class="muted small-note" data-stream-status role="status" aria-live="polite"></p>
+      <div data-stream-directions class="stream-directions"></div>
+    </div>
+  </div>
+  </section>
+  <section class="card analysis-tab-panel http-files-panel" id="analysis-panel-files" role="tabpanel" aria-labelledby="analysis-tab-files" data-analysis-panel="files" data-http-files-url="{{ files_url }}" data-http-export-url="{{ export_url }}" data-csrf-token="{{ csrf_token }}" hidden>
+    <div class="packet-workbench-heading"><h2>Files from HTTP traffic</h2><button type="button" class="tree-btn" data-http-export disabled>Export files to disk</button></div>
+    <p class="muted small-note">Objects are reconstructed from captured HTTP responses in memory for preview. Select <strong>Export files to disk</strong> to write the reconstructed bodies into the active case exports directory.</p>
+    <label class="http-file-search">Find file <input type="search" data-http-file-search placeholder="Name, MIME type or URL"></label>
+    <p class="muted small-note" data-http-files-status role="status" aria-live="polite">Open this tab to scan HTTP objects.</p>
+    <p class="muted small-note" data-http-export-status role="status" aria-live="polite"></p>
+    <div class="table-wrap http-files-scroll"><table class="listing compact http-files-table"><thead><tr><th>#</th><th>File</th><th>Type</th><th>Size</th><th>SHA-256</th><th>HTTP</th><th>State</th><th>URL</th></tr></thead><tbody data-http-files-rows></tbody></table></div>
+    <section class="http-file-detail" data-http-file-detail hidden>
+      <div class="packet-inspector-heading"><h3 data-http-file-title>File preview</h3><a class="tree-btn" data-http-file-download href="#">Download file</a></div>
+      <p class="muted small-note" data-http-file-meta></p>
+      <div data-http-file-content></div>
+    </section>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-images" role="tabpanel" aria-labelledby="analysis-tab-images" data-analysis-panel="images" hidden>
+    <div class="packet-workbench-heading"><h2>Images</h2></div>
+    <p class="muted small-note">Images reconstructed from unencrypted HTTP responses. Each carries a stable SHA-256, MIME type and packet/session provenance. Values are untrusted capture data.</p>
+    <label class="http-file-search">Find image <input type="search" data-artifact-search="images" placeholder="Name, MIME type, host or SHA-256"></label>
+    <p class="muted small-note" data-artifact-status="images" role="status" aria-live="polite"></p>
+    <div class="table-wrap http-files-scroll"><table class="listing compact http-files-table"><thead><tr><th>#</th><th>Image</th><th>Type</th><th class="num">Size</th><th>SHA-256</th><th>State</th><th>Host</th></tr></thead><tbody data-artifact-rows="images"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-messages" role="tabpanel" aria-labelledby="analysis-tab-messages" data-analysis-panel="messages" hidden>
+    <div class="packet-workbench-heading"><h2>Messages</h2></div>
+    <p class="muted small-note">Unencrypted HTTP request/response exchanges and SMTP/POP3 mail. Protocols that cannot be accurately parsed are listed as unsupported rather than guessed. Content is untrusted text.</p>
+    <p class="muted small-note" data-artifact-unsupported="messages" role="status" aria-live="polite"></p>
+    <label class="http-file-search">Find message <input type="search" data-artifact-search="messages" placeholder="Subject, sender or body text"></label>
+    <p class="muted small-note" data-artifact-status="messages" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>Protocol</th><th>Source</th><th>Sender</th><th>Subject</th><th>State</th><th>Session</th></tr></thead><tbody data-artifact-rows="messages"></tbody></table></div>
+    <section class="http-file-detail" data-artifact-detail="messages" hidden>
+      <h3 data-artifact-detail-title>Message</h3>
+      <p class="muted small-note" data-artifact-detail-meta></p>
+      <pre class="packet-data http-file-text" data-artifact-detail-body></pre>
+    </section>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-credentials" role="tabpanel" aria-labelledby="analysis-tab-credentials" data-analysis-panel="credentials" hidden>
+    <div class="packet-workbench-heading"><h2>Credentials</h2></div>
+    <p class="muted small-note">Cleartext credentials that were reliably identified. Secrets are hidden by default. Reveal is only available to local (loopback) clients and is never performed automatically.</p>
+    <label class="http-file-search">Find user <input type="search" data-artifact-search="credentials" placeholder="Username or protocol"></label>
+    <p class="muted small-note" data-artifact-status="credentials" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>Protocol</th><th>Method</th><th>Username</th><th>Secret</th><th>Confidence</th><th>Session</th><th></th></tr></thead><tbody data-artifact-rows="credentials"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-parameters" role="tabpanel" aria-labelledby="analysis-tab-parameters" data-analysis-panel="parameters" hidden>
+    <div class="packet-workbench-heading"><h2>Parameters</h2></div>
+    <p class="muted small-note">HTTP URL query and form parameters, plus DNS query metadata. Values are bounded capture data and are never executed.</p>
+    <div class="preview-toolbar">
+      <label class="http-file-search">Find parameter <input type="search" data-artifact-search="parameters" placeholder="Name, value or host"></label>
+      <label>Source
+        <select data-artifact-source="parameters">
+          <option value="">All sources</option>
+          <option value="http_query">HTTP query</option>
+          <option value="http_form">HTTP form</option>
+          <option value="dns">DNS</option>
+        </select>
+      </label>
+    </div>
+    <p class="muted small-note" data-artifact-status="parameters" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>Source</th><th>Name</th><th>Value</th><th>Host</th><th class="num">Packet</th></tr></thead><tbody data-artifact-rows="parameters"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-keywords" role="tabpanel" aria-labelledby="analysis-tab-keywords" data-analysis-panel="keywords" hidden>
+    <div class="packet-workbench-heading"><h2>Keywords</h2></div>
+    <p class="muted small-note">Search indexed artifact metadata and bounded preview text. Each hit reports its section, matching field and packet/session provenance. Secret values are excluded.</p>
+    <form data-artifact-keyword-form class="preview-toolbar">
+      <label class="pcap-filter-query">Keyword <input type="search" data-artifact-keyword-input placeholder="host, URL, subject, parameter, DNS name…" maxlength="256"></label>
+      <button type="submit" class="tree-btn">Search</button>
+    </form>
+    <p class="muted small-note" data-artifact-status="keywords" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Section</th><th>Kind</th><th>Match</th><th>Detail</th><th class="num">Packet</th></tr></thead><tbody data-artifact-rows="keywords"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-hosts" role="tabpanel" aria-labelledby="analysis-tab-hosts" data-analysis-panel="hosts" hidden>
+    <div class="packet-workbench-heading"><h2>Hosts</h2></div>
+    <p class="muted small-note">Per-IP totals reconstructed from captured packets. Host addresses are untrusted capture data and may be spoofed.</p>
+    <label class="http-file-search">Find host <input type="search" data-inventory-search="hosts" placeholder="IP address"></label>
+    <p class="muted small-note" data-inventory-status="hosts" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Host</th><th class="num">Packets</th><th class="num">Bytes</th><th class="num">Sent</th><th class="num">Received</th><th class="num">Sessions</th><th>First (UTC)</th><th>Last (UTC)</th></tr></thead><tbody data-inventory-rows="hosts"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-flows" role="tabpanel" aria-labelledby="analysis-tab-flows" data-analysis-panel="flows" hidden>
+    <div class="packet-workbench-heading"><h2>Flows</h2></div>
+    <p class="muted small-note">Each row is one TCP connection or UDP 4-tuple generation. A reused 4-tuple is split into a new session when a fresh SYN, reset or closed state is observed.</p>
+    <label class="http-file-search">Find flow <input type="search" data-inventory-search="flows" placeholder="IP or SNI"></label>
+    <p class="muted small-note" data-inventory-status="flows" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Session</th><th>Protocol</th><th>A → B</th><th class="num">Packets</th><th class="num">Bytes</th><th>State</th><th>SNI / version</th><th>First (UTC)</th></tr></thead><tbody data-inventory-rows="flows"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-dns" role="tabpanel" aria-labelledby="analysis-tab-dns" data-analysis-panel="dns" hidden>
+    <div class="packet-workbench-heading"><h2>DNS</h2></div>
+    <p class="muted small-note">Decoded query/answer records from UDP and length-prefixed TCP. Names are captured data and are never resolved by this application.</p>
+    <label class="http-file-search">Find name <input type="search" data-inventory-search="dns" placeholder="Query name"></label>
+    <p class="muted small-note" data-inventory-status="dns" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>Time (UTC)</th><th>Direction</th><th>Name</th><th>Type</th><th>RCode</th><th class="num">Answers</th><th>Completeness</th></tr></thead><tbody data-inventory-rows="dns"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-tls" role="tabpanel" aria-labelledby="analysis-tab-tls" data-analysis-panel="tls" hidden>
+    <div class="packet-workbench-heading"><h2>TLS handshakes</h2></div>
+    <p class="muted small-note">Cleartext handshake metadata only. Application data is encrypted and is never decrypted. SNI and certificate fields are untrusted capture data.</p>
+    <label class="http-file-search">Find SNI <input type="search" data-inventory-search="tls" placeholder="Server name"></label>
+    <p class="muted small-note" data-inventory-status="tls" role="status" aria-live="polite"></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Session</th><th>Client → Server</th><th>SNI</th><th>Version</th><th>Cipher</th><th class="num">Certs</th><th>Certificate subject</th><th>Completeness</th></tr></thead><tbody data-inventory-rows="tls"></tbody></table></div>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-overview" role="tabpanel" aria-labelledby="analysis-tab-overview" data-analysis-panel="overview" hidden>
+    <h2>Overview</h2>
+    <p class="view-loading-status" data-analysis-status role="status" aria-live="polite">Analyzing the full capture…</p>
+    <div class="analysis-stats" aria-label="Capture totals">
+      <div><span>Packets</span><strong data-analysis-field="packets">—</strong></div>
+      <div><span>Traffic bytes</span><strong data-analysis-field="bytes">—</strong></div>
+      <div><span>Duration (seconds)</span><strong data-analysis-field="duration_seconds">—</strong></div>
+      <div><span>First packet (UTC)</span><strong data-analysis-field="first_time">—</strong></div>
+      <div><span>Last packet (UTC)</span><strong data-analysis-field="last_time">—</strong></div>
+    </div>
+    <p class="muted small-note" data-analysis-limit hidden>High-cardinality IP and flow groups were capped to keep analysis memory bounded. Packet and byte totals cover the full capture.</p>
+  </section>
+  <section class="card analysis-tab-panel" id="analysis-panel-protocols" role="tabpanel" aria-labelledby="analysis-tab-protocols" data-analysis-panel="protocols" hidden><h2>Protocols</h2><div class="table-wrap"><table class="listing compact"><thead><tr><th>Protocol</th><th class="num">Packets</th></tr></thead><tbody data-analysis-table="protocols"><tr><td colspan="2">Analyzing capture…</td></tr></tbody></table></div></section>
+  <section class="card analysis-tab-panel" id="analysis-panel-sources" role="tabpanel" aria-labelledby="analysis-tab-sources" data-analysis-panel="sources" hidden><h2>Top source IPs</h2><div class="table-wrap"><table class="listing compact"><thead><tr><th>IP</th><th class="num">Packets</th></tr></thead><tbody data-analysis-table="sources"><tr><td colspan="2">Analyzing capture…</td></tr></tbody></table></div></section>
+  <section class="card analysis-tab-panel" id="analysis-panel-destinations" role="tabpanel" aria-labelledby="analysis-tab-destinations" data-analysis-panel="destinations" hidden><h2>Top destination IPs</h2><div class="table-wrap"><table class="listing compact"><thead><tr><th>IP</th><th class="num">Packets</th></tr></thead><tbody data-analysis-table="destinations"><tr><td colspan="2">Analyzing capture…</td></tr></tbody></table></div></section>
+  <section class="card analysis-tab-panel" id="analysis-panel-summary-flows" role="tabpanel" aria-labelledby="analysis-tab-summary-flows" data-analysis-panel="summary-flows" hidden><h2>Top directed flows</h2><div class="table-wrap"><table class="listing compact"><thead><tr><th>Source → destination</th><th class="num">Packets</th></tr></thead><tbody data-analysis-table="flows"><tr><td colspan="2">Analyzing capture…</td></tr></tbody></table></div></section>
+</div>
+{% endblock %}

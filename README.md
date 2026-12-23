@@ -64,6 +64,38 @@ evidence count. Archiving is reversible. Deletion is deliberately limited to
 empty, non-active cases; a case containing evidence must be archived instead,
 so the UI cannot silently remove forensic records or shared derived indexes.
 
+**Case files** accepts any regular file type. Upload a file from the browser,
+or browse a server-side file starting at the server user's home directory (`~`).
+The case picker also accepts the configured evidence roots. The app copies it to
+`var/cases/<case_id>/files/`, records its SHA-256, and offers bounded text or
+hex preview plus full download. PCAP and PCAPNG files open a dedicated
+full-capture analysis page with packet totals, byte totals, time range,
+protocols, top IP addresses, directed flows and a paged packet browser with
+protocol, IP and port filters. Select a packet row for headers, payload
+text, and hex/ASCII; select **Follow TCP stream** to inspect both directions,
+including readable HTTP requests and responses. Uploads are
+limited to 1 GiB per file.
+The packet workbench uses a seven-column list (time, addresses, protocol,
+length, info) above expandable protocol details and a hex/ASCII byte pane.
+Selecting a row updates both panes; HTTP start lines appear in the list.
+The analysis page groups packet inspection, overview totals, protocols, top
+source and destination IPs, and top flows in a horizontal tab bar. Packet
+inspection opens by default.
+The **Files** tab reconstructs HTTP response bodies, including images, CSS,
+HTML, JavaScript and text. It shows file names, MIME types, sizes, URLs and
+HTTP status codes, with safe text/image preview and a reconstructed-body download.
+Listing and preview keep reconstructed bytes in memory only; nothing is written
+until **Export files to disk** is clicked. Export writes the reconstructed
+bodies plus a `manifest.json` (saved name, MIME type, size, SHA-256, URL, HTTP
+status, completeness) into a fresh `exports/pcap/<capture>/export-<timestamp>/`
+directory of the capture's case, so repeated exports never overwrite each other.
+Export is a CSRF-protected POST and is only offered once the listing has loaded.
+The packet list loads another batch automatically when scrolled near the end.
+For filters with very few matches, it scans several additional windows and
+offers a manual continuation if those windows contain no matches.
+Remove case files explicitly before deleting a case. Case files are separate
+from registered disk images and do not enter the filesystem index.
+
 ## What the index and tree add
 
 - One recursive `fls -r -p -l` scan per evidence, streamed line-by-line into
@@ -976,6 +1008,30 @@ imported, `source`d, or opened with an external application.
   `.py`, `.c`, `.sql`, ...) shown **only as text**.
 - Binary content: a clear message plus a bounded hex preview.
 - Windows registry hives: metadata, `regf` header and a bounded hex view.
+- `.pcap` and `.pcapng` captures: a bounded packet summary with UTC timestamps
+  (when recorded), lengths, protocol, and IP/port endpoints for Ethernet and
+  raw IP captures. PCAPNG enhanced and simple packet blocks are supported.
+  The preview can be expanded to 256 KiB or 1 MiB.
+  **Browse all packets** reads through the complete capture in batches of 100
+  matching packets. Each request scans at most 10,000 new packets. The analysis
+  page loads the next batch as the packet list is scrolled; the inline preview
+  retains a **Next packets** control.
+  Packet filtering uses a Wireshark-style display filter:
+  - protocols: `tcp`, `udp`, `icmp`, `icmpv6`, `ip`, `ipv6`, `arp`, `http`, `dns`, `eth`, `vlan`
+  - fields: `frame.number`, `frame.len`, `eth.src`/`eth.dst`, `vlan.id`,
+    `ip.src`/`ip.dst`/`ip.addr`/`ip.proto`/`ip.ttl`, `ipv6.src`/`ipv6.addr`,
+    `tcp.srcport`/`tcp.dstport`/`tcp.port`/`tcp.seq`/`tcp.ack`/`tcp.len`/`tcp.window`,
+    `tcp.flags.syn`/`.ack`/`.fin`/`.rst`/`.psh`/`.urg`, `udp.srcport`/`udp.dstport`/`udp.port`,
+    `icmp.type`/`icmp.code`, `http.request`/`http.response`/`http.request.method`/
+    `http.request.uri`/`http.host`/`http.user_agent`/`http.content_type`/`http.response.code`,
+    `dns.qry.name`/`dns.qry.type`/`dns.flags.response`
+  - operators: `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `matches` (regex), and
+    the aliases `eq`/`ne`/`gt`/`lt`/`ge`/`le`; combine with `&&`/`and`, `||`/`or`,
+    `!`/`not` and parentheses. IP fields accept CIDR (`ip.addr == 10.0.0.0/8`).
+  Example: `http.request.method == "GET" && http.host contains "example"`.
+  Unknown fields and malformed expressions are rejected with a 400 error instead
+  of silently matching nothing. Filters are evaluated on a bounded frame prefix
+  (2 KiB), so fields that appear after that prefix are not visible.
 
 ### Encoding and display
 
@@ -1001,12 +1057,165 @@ content is fetched from the network.
 `GET /evidence/{evidence_id}/entries/{entry_id}/preview?offset=0&limit=65536&mode=auto`
 
 Returns JSON with `evidence_id`, `entry_id`, `filename`, `evidence_path`,
-`detected_type`, `preview_mode` (`text` | `hex` | `registry`), `encoding`,
+`detected_type`, `preview_mode` (`text` | `hex` | `registry` | `pcap`), `encoding`,
 `offset`, `returned_bytes`, `total_size`, `truncated`, `content`, `warnings`,
 plus `mime_type`, `lines_returned`, `byte_limit`, `next_offset`, `has_more`,
 `registry`, `trust`.
 
 `GET .../preview/panel` renders the same data as an HTMX fragment.
+
+For packet browsing, `GET /evidence/{evidence_id}/entries/{entry_id}/pcap/packets`
+accepts `cursor` (packet ordinal), `limit` (1–500), `query` (a Wireshark-style
+display filter, max 512 chars), and the legacy `protocol`, `address`, and `port`
+filters. It returns packet summaries, `next_cursor`, and `has_more` without
+loading the complete capture into memory. An invalid or unknown-field `query`
+returns HTTP 400 with the parser message.
+
+Open `/cases/{case_id}/files/{item_id}/analyze` for an attached capture, or
+`/evidence/{evidence_id}/entries/{entry_id}/pcap/analyze` for one inside a disk
+image. The summary API scans the complete capture sequentially and retains
+only bounded top IP/flow maps in memory. This summary does not decode payloads.
+
+The analysis page also exposes `GET .../pcap/packets/{number}` for per-packet
+headers, bounded payload text, and frame hex/ASCII, and
+`GET .../pcap/streams/{number}` for both directions of the selected TCP flow.
+The latter orders payload by TCP sequence and removes overlapping
+retransmissions. It displays at most 1 MiB per direction and marks missing
+sequence ranges. HTTP is shown as captured text; encrypted HTTPS remains
+encrypted. The packet inspector supports Ethernet and raw IP frames with
+IPv4/IPv6 and TCP/UDP/ICMP headers. IPv6 extension headers and non-initial
+IPv4 fragments are not decoded.
+
+`GET .../pcap/files` lists extracted HTTP response objects. `GET
+.../pcap/files/{id}` returns metadata and a bounded text preview;
+`?mode=image` serves raster images inline, and `?mode=download` returns the
+reconstructed response body as an attachment. `POST .../pcap/export` (CSRF
+token required) writes every reconstructed body and a `manifest.json` into a
+new `exports/pcap/<capture>/export-<timestamp>/` directory in the capture's
+case and returns the relative export path and per-file hashes.
+The extractor handles TCP retransmissions,
+HTTP keep-alive, chunked transfer encoding, gzip and deflate. It marks
+incomplete objects and caps each object at 8 MiB, each flow direction at 8 MiB,
+aggregate captured TCP payload at 64 MiB, and the list at 2,000 objects.
+HTTPS payloads are not available unless the capture already contains decrypted
+HTTP data.
+
+### Host, flow, DNS and TLS inventory
+
+The capture analysis page adds **Hosts**, **Sessions** (flows), **DNS** and
+**TLS** tabs, backed by a durable SQLite inventory (`var/index/pcap.db`, in the
+same derived database as the packet index) that is rebuilt lazily when the
+capture's size, mtime or ctime changes. The same inventory is available over MCP
+through
+`pcap_hosts`, `pcap_flows`, `pcap_dns` and `pcap_tls`.
+
+- **Hosts** — per-IP packet/byte totals, sent/received direction, TCP/UDP/ICMP
+  mix, first/last packet index and time, and session count. Sortable by packets;
+  substring IP filter; bounded pagination.
+- **Flows** — one row per session. A session is a TCP connection or a UDP
+  4-tuple generation. When a capture reuses a 4-tuple, the tracker starts a new
+  session on a fresh SYN (without ACK), after a reset, or after both directions
+  closed. Each row carries per-direction packet counts, byte totals, SYN/FIN/RST
+  state, and the negotiated TLS SNI/version when a handshake was captured.
+  Filters: substring (IP or SNI), protocol, exact IP, exact port.
+- **DNS** — decoded query/answer records from UDP and length-prefixed TCP,
+  including transaction ID, rcode, qtype, bounded answer data (A/AAAA/CNAME/PTR/
+  MX/SRV/TXT), and explicit `complete`, `truncated` and `malformed` flags. Name
+  compression pointers are bounded to prevent loops. Names are never resolved by
+  the application. Filters: qname substring, qtype, response direction,
+  transport.
+- **TLS** — cleartext handshake metadata only: SNI, negotiated version, cipher
+  suite, ALPN, and certificate subject/issuer/serial/validity/SAN/public-key/
+  SHA-256 fingerprint when a certificate message is present in the clear.
+  Application data is never decrypted; a session that switches to encrypted
+  records is marked `encrypted`. If the `cryptography` package is unavailable the
+  certificate analyzer degrades gracefully and records a warning instead of
+  failing.
+
+Every inventory response includes `packet_count`, `truncated`, `warnings` and a
+`note`. Packet, host and session totals come from a single streaming pass with a
+hard frame limit and bounded per-direction reassembly buffers (1 MiB TLS, 256 KiB
+DNS over TCP); nothing is written to the capture. DNS answers, certificate
+metadata, hosts, names and all derived values are untrusted capture data
+(`trust: untrusted_evidence_data`). HTTP response objects now carry
+`session_id`, `request_line` and `session_first_packet` provenance, and HTTP
+response extraction is per-session, so a reused 4-tuple cannot blend two
+connections' HTTP bodies.
+
+Web endpoints (mirrored for `case_id`/`item_id` captures under
+`/cases/{case_id}/files/{item_id}/pcap/...`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/evidence/{id}/entries/{entry_id}/pcap/hosts` | host inventory |
+| GET | `/evidence/{id}/entries/{entry_id}/pcap/flows` | session inventory |
+| GET | `/evidence/{id}/entries/{entry_id}/pcap/dns` | DNS records |
+| GET | `/evidence/{id}/entries/{entry_id}/pcap/tls` | TLS handshake metadata |
+
+All four accept `page` and `page_size` (max 200) and return `total`, `has_more`
+and `items`. Invalid pagination or filters return HTTP 400.
+
+### NetworkMiner-style artifact sections
+
+The analysis page exposes the nine NetworkMiner-style sections: **Hosts**,
+**Sessions** (flows), **Files**, **Images**, **Messages**, **Credentials**,
+**Parameters**, **Keywords** and **DNS**. Hosts, sessions, DNS and TLS reuse the
+persisted inventory above; Files and Images reuse the same bounded HTTP response
+objects as the export path (they are not re-extracted). All artifacts are derived
+in a single streaming pass and persisted in `var/index/pcap.db` next to the
+packet index, rebuilt lazily only when the capture's size/mtime/ctime changes.
+
+- **Files** — HTTP response bodies (non-image) with a stable SHA-256, MIME type,
+  `complete`/`decoded` flags, HTTP status, encoding and packet/session
+  provenance. The tab also previews text, serves raster images inline, and
+  exports bodies with `POST .../pcap/export`.
+- **Images** — HTTP response bodies whose MIME type is a safe raster image
+  (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/bmp`,
+  `image/avif`, `image/x-icon`). SVG stays in the text view.
+- **Messages** — unencrypted HTTP request/response exchanges plus SMTP `DATA`
+  and POP3 `+OK … octets` mail (parsed with `email.utils.getaddresses`, bounded
+  body previews). IMAP FETCH literals, IRC, XMPP, Telnet and implicit-TLS
+  services are reported as **unsupported** in the `unsupported` list rather than
+  guessed; nothing is fabricated for them.
+- **Credentials** — HTTP `Authorization: Basic`, FTP/POP3 `USER`/`PASS`, IMAP
+  `LOGIN` and SMTP `AUTH PLAIN`/`AUTH LOGIN`. Listings **always** redact the
+  secret (`secret: null`, `redacted: true`); `confidence` and a `warnings` list
+  record parser doubts. Reveal is a separate request
+  `GET .../pcap/artifacts/credentials/{ordinal}` that is only honoured for
+  loopback clients and sets `Cache-Control: no-store`.
+- **Parameters** — HTTP URL query strings, `application/x-www-form-urlencoded`
+  request bodies, and DNS query metadata (derived from the persisted DNS rows,
+  not re-parsed). Values are bounded (`MAX_PARAM_VALUE = 1024`); parameters with
+  names such as `password`, `secret`, `token` or `api_key` are redacted.
+- **Keywords** — substring search across file/image metadata, message subject
+  and bounded body preview, parameter names/values/hosts, credential
+  usernames/protocols and DNS names. Each hit reports its section, matching
+  field and packet/session provenance. Named sensitive parameters are redacted;
+  other captured text can still contain sensitive data.
+
+Empty sections are labelled `state: "empty"` with a human-readable `detail`
+instead of returning invented rows. Bounded page size is 200; per-section caps
+(files/images 2,000, messages/credentials 1,000, parameters 5,000) and the
+existing HTTP safety limits (8 MiB per object, 64 MiB aggregate) still apply.
+
+Evidence-side endpoints (mirrored for `case_id`/`item_id` captures under
+`/cases/{case_id}/files/{item_id}/pcap/artifacts/...`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `.../pcap/artifacts` | per-section counts and empty/unsupported labels |
+| GET | `.../pcap/artifacts/files?kind=file\|image` | file or image inventory |
+| GET | `.../pcap/artifacts/messages` | HTTP + mail messages |
+| GET | `.../pcap/artifacts/credentials` | redacted credential metadata |
+| GET | `.../pcap/artifacts/credentials/{ordinal}` | explicit local secret reveal |
+| GET | `.../pcap/artifacts/parameters?source=http_query\|http_form\|dns` | parameters |
+| GET | `.../pcap/artifacts/keywords?query=…` | keyword search |
+
+All accept `page` and `page_size` (max 200) and invalid pagination or filters
+return HTTP 400. The MCP tools `pcap_artifact_summary`, `pcap_files`,
+`pcap_images`, `pcap_messages`, `pcap_credentials` (redacted), `pcap_parameters`
+and `pcap_keywords` expose the same data, each carrying
+`trust: untrusted_evidence_data`.
 
 Rules:
 
@@ -1255,13 +1464,13 @@ and there is a way past it:
 | --- | --- |
 | File larger than the requested range | **Load next** (same size), **Load 256 KiB**, **Load 1 MiB** |
 | More than `DFIR_PREVIEW_TEXT_MAX_LINES` (10 000) lines | The next offset is computed from the last shown line, so paging continues instead of stopping at the line cap |
-| Want the whole file at once | **Download full copy** — streams the extracted working copy (bounded by `DFIR_PREVIEW_MAX_DOWNLOAD_BYTES`, default 512 MiB) with `Content-Disposition: attachment` and `nosniff` |
+| Want the whole file at once | **Download full copy** — streams the complete extracted working copy with `Content-Disposition: attachment` and `nosniff` |
 | SQLite cell longer than `DFIR_PREVIEW_SQLITE_CELL_CHARS` | Truncated in the grid, full value up to 2 000 chars in the cell tooltip |
 
 The download route `GET /evidence/{id}/entries/{entry_id}/download` only ever
 serves the validated working copy inside the case export directory; the caller
-cannot supply a path. Too-large downloads return
-`preview_download_too_large` with the exact size and limit.
+cannot supply a path. It streams the complete file; preview paging remains
+bounded independently.
 
 ### SQLite preview
 
@@ -1333,18 +1542,22 @@ directory that lost its `ewf1` (instead of returning
 
 ## Evidence picker
 
-The register form has a **Browse…** button next to *Evidence path*. It opens a
-dialog that walks the configured allowed roots, so you no longer have to
-remember an absolute path.
+The register form has a **Browse…** button next to *Evidence path*. By default
+it opens at the server user's home directory (`~`), so you can navigate into
+`test`, `evidence` or another folder without entering a path. A custom
+`DFIR_EVIDENCE_ALLOWLIST` still controls the permitted roots.
 
-- Only directories and `.E01`, `.raw`, `.img`, `.ad1` files are listed.
-  Continuation segments (`.E02`, `.ad2`, …) are deliberately hidden — register
-  the primary file and the rest is read automatically.
+- All regular file types are listed. `.E01`, `.raw`, `.img`, and `.ad1` files
+  follow the disk evidence registration flow; `.pcap`, `.pcapng`, and other
+  file types are copied into Case files. For segmented images, select the
+  primary `.E01` or `.ad1` file; the remaining segments are read automatically.
 - Navigation is server-side and restricted to `DFIR_ALLOWED_ROOTS`; `..`
   traversal, relative paths, files-as-folders and symlinks that resolve outside
   the roots are rejected. Symlink escapes are skipped and reported as a warning.
-- Hidden dot-entries are skipped, listings are capped (2000 entries) and the
+- Listings are capped (2000 entries) and the
   truncation is stated explicitly.
+- The Case files picker uses `kind=case` to start at the server user's home and
+  show all regular file types, including dotfiles, there or in evidence roots.
 - Selecting a file fills the path field and closes the dialog; the form is still
   submitted server-side and re-validated by `SecurityPolicy`.
 
@@ -1355,9 +1568,21 @@ remember an absolute path.
 
 ## Run the web UI
 
+Quick start (binds `0.0.0.0:8080`, sets the LAN host/origin allowlists and
+kills a stale server already holding the port):
+
 ```bash
 cd /home/ubuntu/ftools_v2/dfir-browser
-.venv/bin/uvicorn dfir_browser.web.app:app --host 127.0.0.1 --port 8080
+./run_server.sh
+```
+
+Manual equivalent:
+
+```bash
+cd /home/ubuntu/ftools_v2/dfir-browser
+DFIR_HOST=0.0.0.0 DFIR_ALLOWED_HOSTS='*' \
+DFIR_ALLOWED_ORIGINS="http://$(hostname -I | awk '{print $1}'):8080,http://127.0.0.1:8080,http://localhost:8080" \
+.venv/bin/uvicorn dfir_browser.web.app:app --host 0.0.0.0 --port 8080
 ```
 
 or:
@@ -1452,7 +1677,7 @@ Example client configuration:
 }
 ```
 
-The server exposes **thirty** tools. The original five are:
+The server exposes **73** tools. The original five are:
 
 1. `evidence_register(path)` — stateful registry registration; starts
    auto-index when enabled
@@ -1540,6 +1765,50 @@ ShellBags additions:
 48. `shellbags_search(evidence_id, query=null, kind=null, user_sid=null, device_id=null, hive_id=null, time_from=null, time_to=null, page=1, page_size=100)`
 49. `shellbags_get_node(node_id)`
 
+PCAP tools for agent workflows:
+
+- `pcap_summary` — packet counts, time span, protocols and top endpoints.
+- `pcap_packets` — cursor-based packet summaries with filters (at most 200 rows).
+- `pcap_packet_detail` — one packet's headers and bounded payload preview.
+- `pcap_follow_stream` — both TCP directions, with text capped at 16 KiB each.
+- `pcap_http_objects` — paginated HTTP response metadata, without body bytes.
+- `pcap_hosts` — persisted per-IP host inventory with packet/byte totals,
+  sent/received direction, transport mix and first/last packet provenance.
+- `pcap_flows` — persisted session inventory (one row per TCP connection or
+  UDP 4-tuple generation), with per-direction totals and TLS SNI/version.
+- `pcap_dns` — persisted DNS query/answer records (UDP and TCP) with rcode,
+  completeness/warning fields and bounded answer data.
+- `pcap_tls` — persisted cleartext TLS handshake metadata (SNI, version, cipher,
+  ALPN, certificate subject/issuer/validity/SAN/fingerprint); never decrypted.
+- `pcap_artifact_summary` — per-section counts (hosts, sessions, files, images,
+  messages, credentials, parameters, dns) with explicit empty/unsupported labels.
+- `pcap_files` — files (or images via `kind="image"`) with stable SHA-256, MIME,
+  completeness and provenance; no body bytes.
+- `pcap_images` — raster HTTP images with SHA-256, MIME and provenance.
+- `pcap_messages` — HTTP exchanges and SMTP/POP3 mail with bounded body previews;
+  unparsable protocols are reported in `unsupported`, not guessed.
+- `pcap_credentials` — cleartext credential metadata with secrets **always
+  redacted** (never surfaced by MCP; use the local web UI for an explicit reveal).
+- `pcap_parameters` — HTTP query/form and DNS parameters, bounded and filterable.
+- `pcap_keywords` — substring search across artefact metadata and bounded text,
+  returning section, field and packet/session provenance; named sensitive
+  parameters are redacted.
+
+The host, flow, DNS and TLS tools share the `PcapService` inventory with the web
+API. They accept either `evidence_id` plus `entry_id`, or `case_id` plus
+`item_id`; never pass both pairs. Page size is capped at 200 and a bounded
+`query`/`sni`/`qname` filter is supported. DNS answers, certificate metadata and
+all names are untrusted capture data; no DNS resolution, TLS decryption or
+outbound lookup is ever performed.
+
+Each PCAP tool accepts either `evidence_id` plus `entry_id`, or `case_id` plus
+`item_id`; never pass both pairs. For example, call `pcap_summary` with
+`{"case_id":"case01","item_id":"<case-file-id>"}`. The first call creates a
+derived SQLite index and may take time. Subsequent summary, packet listing and
+packet-detail calls reuse it; TCP stream reconstruction and display filters may
+scan the capture. These tools are marked as idempotent derived-state operations
+because index creation writes under `var/index/`, never to the capture.
+
 MCP annotations mark read-only tools, stateful index registration/start, and
 the derived-file extract tool. No `run_command`, shell, or arbitrary-command
 tool exists. Every response is marked as untrusted evidence data.
@@ -1587,7 +1856,7 @@ cd /home/ubuntu/ftools_v2/dfir-browser
 .venv/bin/python scripts/mcp_smoke.py
 ```
 
-The suite currently runs 392 tests: tree, static triage, VirusTotal secrets,
+The suite currently runs 715 tests: tree, static triage, VirusTotal secrets,
 client, cache/rate limiting, registry/Amcache parser, store, web and MCP coverage, EVTX,
 browser artifacts (WebCache ESE, Chromium/Firefox SQLite), file content preview,
 ShellBags,

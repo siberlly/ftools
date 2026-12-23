@@ -61,7 +61,7 @@ def test_picker_lists_folder(env):
     assert response.status_code == 200
     assert "case" in response.text
     assert "top.E01" in response.text
-    assert "notes.txt" not in response.text
+    assert "notes.txt" in response.text
     assert 'data-picker-file="' in response.text
 
 
@@ -95,7 +95,7 @@ def test_picker_json(env):
     assert data["ok"] is True
     names = {entry["name"] for entry in data["entries"]}
     assert {"case", "top.E01"} <= names
-    assert "notes.txt" not in names
+    assert "notes.txt" in names
     bad = client.get("/picker/api", params={"path": str(outside)})
     assert bad.status_code == 400
     assert bad.json()["ok"] is False

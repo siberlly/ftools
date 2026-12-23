@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 from .errors import DFIRError
 
-DEFAULT_ALLOWED_ROOTS = ("/home/ubuntu/test", "/home/ubuntu/evidence")
+DEFAULT_ALLOWED_ROOTS = (str(Path.home()),)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -337,7 +337,6 @@ class Settings:
     preview_sqlite_max_columns: int = 40
     preview_sqlite_cell_chars: int = 200
     preview_sqlite_timeout: float = 5.0
-    preview_max_download_bytes: int = 512 * 1024 * 1024
     shellbag_db_path: Path | None = None
     shellbag_index_timeout: float = 300.0
     shellbag_max_nodes: int = 50_000
@@ -730,9 +729,6 @@ class Settings:
             ),
             preview_sqlite_timeout=_float_env(
                 "DFIR_PREVIEW_SQLITE_TIMEOUT", 5.0
-            ),
-            preview_max_download_bytes=_int_env(
-                "DFIR_PREVIEW_MAX_DOWNLOAD_BYTES", 512 * 1024 * 1024
             ),
             shellbag_db_path=shellbag_db_path,
             shellbag_index_timeout=_float_env(

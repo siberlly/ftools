@@ -1170,7 +1170,8 @@
         else if (event.key === "End") next = tabs[tabs.length - 1];
         if (next) {
           event.preventDefault();
-          select(next, true);
+          next.click();
+          next.focus();
         }
       });
     });
@@ -1194,15 +1195,33 @@
 
   document.addEventListener("htmx:beforeRequest", function (event) {
     var target = event.detail && event.detail.target;
-    if (target && target.id === "tab-content") target.setAttribute("aria-busy", "true");
+    if (target && target.id === "tab-content") {
+      target.setAttribute("aria-busy", "true");
+      var status = document.querySelector("[data-view-loading]");
+      if (status) {
+        status.textContent = "Loading view…";
+        status.hidden = false;
+      }
+    }
   });
   document.addEventListener("htmx:afterSwap", function (event) {
     var target = event.detail && event.detail.target;
-    if (target && target.id === "tab-content") target.setAttribute("aria-busy", "false");
+    if (target && target.id === "tab-content") {
+      target.setAttribute("aria-busy", "false");
+      var status = document.querySelector("[data-view-loading]");
+      if (status) status.hidden = true;
+    }
   });
   document.addEventListener("htmx:responseError", function (event) {
     var target = event.detail && event.detail.target;
-    if (target && target.id === "tab-content") target.setAttribute("aria-busy", "false");
+    if (target && target.id === "tab-content") {
+      target.setAttribute("aria-busy", "false");
+      var status = document.querySelector("[data-view-loading]");
+      if (status) {
+        status.hidden = false;
+        status.textContent = "Could not load this view. Select the tab to retry.";
+      }
+    }
   });
 
   if (document.readyState === "loading") {

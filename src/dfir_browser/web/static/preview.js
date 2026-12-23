@@ -62,6 +62,8 @@
         }
         var pre = slot.querySelector("[data-preview-content]");
         if (pre) pre.setAttribute("data-preview-ready", "1");
+        var pcap = slot.querySelector("[data-pcap-panel]");
+        if (pcap) loadPcapPage(card, pcap, 0);
       })
       .catch(function (err) {
         slot.removeAttribute("aria-busy");
@@ -71,6 +73,142 @@
         box.appendChild(el("span", null, err.message));
         slot.appendChild(box);
       });
+  }
+
+  function loadPcapPage(card, panel, cursor) {
+    var form = panel.querySelector("[data-pcap-filter]");
+    var status = panel.querySelector("[data-pcap-status]");
+    var rows = panel.querySelector("[data-pcap-rows]");
+    var next = panel.querySelector("[data-pcap-next]");
+    var analysis = panel.hasAttribute("data-pcap-url");
+    var state = panel.__pcapState || { generation: 0, loading: false, cursor: 0,
+      hasMore: true, loaded: 0, scanned: 0, emptyWindows: 0 };
+    panel.__pcapState = state;
+    if (cursor === 0) {
+      state.generation += 1;
+      state.loading = false;
+      state.cursor = 0;
+      state.hasMore = true;
+      state.loaded = 0;
+      state.scanned = 0;
+      state.emptyWindows = 0;
+      rows.textContent = "";
+      if (analysis) {
+        var inspector = panel.querySelector("[data-packet-inspector]");
+        if (inspector) {
+          inspector.removeAttribute("data-current-packet");
+          inspector.querySelector("[data-packet-title]").textContent = "Packet details";
+          inspector.querySelector("[data-packet-status]").textContent = "Loading packet list…";
+          inspector.querySelector("[data-packet-layers]").textContent = "";
+          inspector.querySelector("[data-packet-hex]").textContent = "";
+          inspector.querySelector("[data-packet-payload]").textContent = "";
+          inspector.querySelector("[data-follow-stream]").hidden = true;
+          inspector.querySelector("[data-stream-view]").hidden = true;
+        }
+      }
+      var scroll = panel.querySelector(".packet-list-scroll");
+      if (scroll) scroll.scrollTop = 0;
+      next.hidden = true;
+    }
+    if (state.loading || !state.hasMore) return;
+    state.loading = true;
+    var generation = state.generation;
+    var params = new URLSearchParams();
+    params.set("cursor", String(cursor));
+    params.set("limit", "100");
+    ["query", "protocol", "address", "port"].forEach(function (key) {
+      var field = form.elements.namedItem(key);
+      if (field && field.value.trim()) params.set(key, field.value.trim());
+    });
+    var base = panel.getAttribute("data-pcap-url") ||
+      ("/evidence/" + encodeURIComponent(card.getAttribute("data-preview-evidence")) +
+      "/entries/" + encodeURIComponent(card.getAttribute("data-preview-entry")) +
+      "/pcap/packets");
+    var url = base + "?" + params.toString();
+    status.textContent = state.loaded ? "Loading more packets…" : "Loading packets…";
+    next.hidden = true;
+    fetch(url, { credentials: "same-origin" }).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok) throw new Error((data.error && (data.error.message || data.error)) || "Packet query failed");
+        return data;
+      });
+    }).then(function (data) {
+      if (generation !== state.generation) return;
+      if (!analysis) rows.textContent = "";
+      var wasEmpty = !rows.querySelector("[data-inspect-packet]");
+      data.rows.forEach(function (row) {
+        var tr = document.createElement("tr");
+        var values = analysis ? [row.number, row.time, row.source, row.destination,
+          row.protocol, row.length, row.info] : [row.number, row.time, row.length, row.summary];
+        values.forEach(function (value) {
+          tr.appendChild(el("td", null, value));
+        });
+        if (analysis) {
+          tr.setAttribute("data-inspect-packet", String(row.number));
+          tr.setAttribute("data-protocol", row.protocol);
+          tr.setAttribute("aria-selected", "false");
+          tr.tabIndex = 0;
+          tr.title = "Inspect packet #" + row.number;
+        }
+        rows.appendChild(tr);
+      });
+      state.cursor = data.next_cursor;
+      state.hasMore = data.has_more;
+      state.loaded += data.rows.length;
+      state.scanned += data.scanned;
+      state.emptyWindows = data.rows.length ? 0 : state.emptyWindows + 1;
+      status.textContent = analysis
+        ? state.loaded + " packet(s) loaded · " + state.scanned + " scanned" +
+          (state.hasMore ? " · scroll down for more" : " · end of capture")
+        : data.rows.length + " match(es) in " + data.scanned + " scanned packet(s) on this page.";
+      next.hidden = analysis ? true : !data.has_more;
+      next.setAttribute("data-pcap-cursor", String(data.next_cursor));
+      if (analysis) {
+        var firstPacket = rows.querySelector("[data-inspect-packet]");
+        if (wasEmpty && firstPacket) firstPacket.click();
+        else if (!firstPacket) {
+          var inspector = document.querySelector("[data-packet-inspector]");
+          if (inspector) {
+            inspector.removeAttribute("data-current-packet");
+            inspector.querySelector("[data-packet-title]").textContent = "Packet details";
+            inspector.querySelector("[data-packet-status]").textContent = "No matching packet on this page.";
+            inspector.querySelector("[data-packet-layers]").textContent = "";
+            inspector.querySelector("[data-packet-hex]").textContent = "";
+            inspector.querySelector("[data-packet-payload]").textContent = "";
+            inspector.querySelector("[data-follow-stream]").hidden = true;
+            inspector.querySelector("[data-stream-view]").hidden = true;
+          }
+        }
+      }
+      state.loading = false;
+      if (analysis) window.setTimeout(function () { maybeLoadMore(panel); }, 0);
+    }).catch(function (error) {
+      if (generation !== state.generation) return;
+      state.loading = false;
+      status.textContent = error.message;
+      if (analysis && state.hasMore) {
+        next.textContent = "Retry loading packets";
+        next.hidden = false;
+      }
+    });
+  }
+
+  function maybeLoadMore(panel) {
+    if (!panel || !panel.hasAttribute("data-pcap-url") || panel.hidden) return;
+    var state = panel.__pcapState;
+    var scroll = panel.querySelector(".packet-list-scroll");
+    if (!state || !scroll || state.loading || !state.hasMore) return;
+    if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 180) return;
+    if (state.emptyWindows >= 5) {
+      var next = panel.querySelector("[data-pcap-next]");
+      panel.querySelector("[data-pcap-status]").textContent = state.loaded +
+        " packet(s) loaded · " + state.scanned +
+        " scanned · no matches in recent windows";
+      next.textContent = "Continue scanning for matches";
+      next.hidden = false;
+      return;
+    }
+    loadPcapPage(null, panel, state.cursor);
   }
 
   /* --- content search (safe: text nodes plus <mark> only) ------------- */
@@ -197,6 +335,14 @@
   }
 
   document.addEventListener("click", function (event) {
+    var pcapNext = event.target.closest("[data-pcap-next]");
+    if (pcapNext) {
+      event.preventDefault();
+      var pcapPanel = pcapNext.closest("[data-pcap-panel]");
+      loadPcapPage(cardOf(pcapNext), pcapPanel,
+        Number(pcapNext.getAttribute("data-pcap-cursor") || 0));
+      return;
+    }
     var tableBtn = event.target.closest("button[data-sqlite-table]");
     if (tableBtn) {
       event.preventDefault();
@@ -355,6 +501,23 @@
         ? count + " match(es)"
         : "";
     }
+  });
+
+  document.addEventListener("submit", function (event) {
+    var form = event.target.closest("[data-pcap-filter]");
+    if (!form) return;
+    event.preventDefault();
+    var panel = form.closest("[data-pcap-panel]");
+    loadPcapPage(cardOf(form), panel, 0);
+  });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-pcap-panel][data-pcap-url]").forEach(function (panel) {
+      var scroll = panel.querySelector(".packet-list-scroll");
+      if (scroll) scroll.addEventListener("scroll", function () { maybeLoadMore(panel); }, { passive: true });
+      panel.addEventListener("pcap:visible", function () { maybeLoadMore(panel); });
+      loadPcapPage(null, panel, 0);
+    });
   });
 
   /* Keep the Registry tab visually in sync with registry panel loads. */

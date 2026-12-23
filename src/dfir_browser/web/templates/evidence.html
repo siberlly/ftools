@@ -94,6 +94,11 @@
     <h2 id="browser-heading">Investigation workspace</h2>
     <p id="workspace-help">Start with Browse to inspect the evidence tree. Switch views when you need a focused artifact or correlation.</p>
   </div>
+  <div class="workspace-shortcuts" aria-label="Common views">
+    <button type="button" class="tree-btn" data-workspace-open-tab="tab-tree">Browse files</button>
+    <button type="button" class="tree-btn" data-workspace-open-tab="tab-search">Search files</button>
+    <button type="button" class="tree-btn" data-workspace-open-tab="tab-timeline">Timeline</button>
+  </div>
 </div>
 <div class="tabs" role="tablist" aria-label="Filesystem views"
      aria-describedby="workspace-help" data-tablist>
@@ -144,7 +149,8 @@
           hx-target="#tab-content" hx-swap="innerHTML">Browser Artifacts</button>
 </div>
 
-<div id="tab-content" class="tab-panel" role="tabpanel" aria-busy="true"
+<p class="view-loading-status" data-view-loading role="status" aria-live="polite" hidden>Loading view…</p>
+<div id="tab-content" class="tab-panel" role="tabpanel" aria-busy="false"
      aria-labelledby="tab-tree" tabindex="0">
   <div class="tree-explorer-slot"
        hx-get="{{ tree_url }}"

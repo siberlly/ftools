@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .audit import AuditLogger
@@ -29,6 +30,7 @@ from .shellbags.index import ShellbagStore
 from .shellbags.service import ShellbagService
 from .investigation import InvestigationService
 from .cases import CaseManager
+from .pcap_service import PcapService
 
 
 @dataclass(slots=True)
@@ -59,6 +61,7 @@ class Services:
     shellbags: ShellbagService
     investigation: InvestigationService
     cases: CaseManager
+    pcap: PcapService
 
     def cleanup(self) -> None:
         self.shellbags.cleanup()
@@ -90,7 +93,8 @@ def build_services(settings: Settings | None = None) -> Services:
             pass
 
     policy = SecurityPolicy(
-        allowed_roots=settings.allowed_roots, var_dir=settings.var_dir
+        allowed_roots=settings.allowed_roots, var_dir=settings.var_dir,
+        case_file_roots=(Path.home(), *settings.allowed_roots),
     )
     audit = AuditLogger(settings.audit_file())
     runner = CommandRunner(
@@ -227,6 +231,8 @@ def build_services(settings: Settings | None = None) -> Services:
         )
     )
     investigation = InvestigationService(settings, type("InvestigationDeps", (), {"indexer": indexer, "evidence": evidence})())
+    pcap = PcapService(settings.var_dir / "index" / "pcap.db")
+    preview.pcap_service = pcap
     return Services(
         settings=settings,
         policy=policy,
@@ -254,6 +260,7 @@ def build_services(settings: Settings | None = None) -> Services:
         shellbags=shellbags,
         investigation=investigation,
         cases=cases,
+        pcap=pcap,
     )
 
 

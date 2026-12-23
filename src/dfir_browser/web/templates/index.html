@@ -52,9 +52,9 @@
 
 <section class="intake-panel" aria-labelledby="register-heading">
   <div class="intake-copy">
-    <h2 id="register-heading">Register evidence in {{ active_case.name }}</h2>
-    <p>Add an E01, raw, img or ad1 file from an allowed root. Use
-    <strong>Browse…</strong> to pick it; the source is opened read-only.</p>
+    <h2 id="register-heading">Add a file to {{ active_case.name }}</h2>
+    <p>Choose any file from the server. E01, raw, img and ad1 files are registered
+    as disk evidence; PCAP and other files are copied into Case files.</p>
     <details class="allowed-roots">
       <summary>View allowed roots</summary>
       <ul>
@@ -64,7 +64,7 @@
   </div>
   <form class="form intake-form" method="post" action="/evidence">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="path">Evidence path</label>
+    <label for="path">Server file path</label>
     <div class="input-action-row">
       <input id="path" name="path" type="text" required
              placeholder="/evidence/case/image.E01"
@@ -78,13 +78,58 @@
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
           <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </svg>
-        Register
+        Add file
       </button>
     </div>
     <span class="hint" id="path-hint">
-      Browse the allowed roots, or paste an absolute path inside them.
+      Browse from your home directory, or paste a path inside an allowed root.
     </span>
   </form>
+</section>
+
+<section class="case-files-panel" id="case-files" aria-labelledby="case-files-heading">
+  <div class="section-heading">
+    <div>
+      <h2 id="case-files-heading">Case files</h2>
+      <p class="muted">Add any file type as a case attachment. Files are copied into this case and never executed.</p>
+    </div>
+    <span class="badge kind">{{ case_files|length }} file(s)</span>
+  </div>
+  <div class="case-file-actions">
+    <form class="form" method="post" action="/cases/files/upload" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="case-upload">From your computer</label>
+      <input id="case-upload" name="upload" type="file" required>
+      <button type="submit">Upload to case</button>
+    </form>
+    <form class="form" method="post" action="/cases/files/path">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="case-file-path">From a server folder</label>
+      <div class="input-action-row">
+        <input id="case-file-path" name="path" type="text" required placeholder="Choose a file from allowed roots">
+        <button type="button" class="tree-btn" data-picker-open data-picker-kind="case" data-picker-target="case-file-path">Browse…</button>
+        <button type="submit">Add to case</button>
+      </div>
+    </form>
+  </div>
+  {% if case_files %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Name</th><th>Size</th><th>Added</th><th>SHA-256</th><th></th></tr></thead>
+      <tbody>
+      {% for file in case_files %}
+        <tr><td class="name">{{ file.name }}</td><td>{{ file.size|filesize }}</td>
+          <td>{{ file.added_at }}</td><td><code>{{ file.sha256 }}</code></td>
+          <td class="entry-actions"><a class="tree-btn" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/preview">{{ 'Analyze' if file.name.lower().endswith(('.pcap', '.pcapng')) else 'Preview' }}</a>
+            <a class="tree-btn" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/download">Download</a>
+            <form method="post" action="/cases/{{ active_case.case_id }}/files/{{ file.id }}/delete" onsubmit="return confirm('Remove this file from the case?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="link">Remove</button>
+            </form></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">No case files yet.</p>{% endif %}
 </section>
 
 <dialog id="evidence-picker" class="picker-dialog" aria-label="Select evidence file"
@@ -103,9 +148,16 @@
     <h2>Registered evidence</h2>
     <p class="muted">{{ evidences|length }} available in this workspace</p>
   </div>
+  <label class="evidence-filter-label" for="evidence-filter">
+    <span>Find evidence</span>
+    <input id="evidence-filter" type="search" data-evidence-filter
+           placeholder="Name, ID, format…" autocomplete="off"
+           aria-controls="evidence-list" aria-describedby="evidence-filter-count">
+  </label>
 </div>
+<p id="evidence-filter-count" class="muted small-note" role="status" aria-live="polite"></p>
 <div class="table-wrap evidence-table-wrap">
-  <table class="listing evidence-table">
+  <table class="listing evidence-table" id="evidence-list">
     <thead>
       <tr>
         <th>ID</th><th>File</th><th>Format</th><th>Media size</th>
@@ -114,7 +166,7 @@
     </thead>
     <tbody>
       {% for item in evidences %}
-      <tr>
+      <tr data-evidence-row data-search="{{ item.evidence_id }} {{ item.filename }} {{ item.format }} {{ item.layout.filesystem or '' }} {{ item.status }}">
         <td data-label="ID"><code>{{ item.evidence_id }}</code></td>
         <td data-label="File"><a class="evidence-link" href="/evidence/{{ item.evidence_id }}">{{ item.filename }}</a></td>
         <td data-label="Format">{{ item.format }}</td>
@@ -127,6 +179,7 @@
     </tbody>
   </table>
 </div>
+<p class="empty-filter-state" data-evidence-empty hidden>No evidence matches this search.</p>
 {% else %}
 <section class="empty-state" aria-labelledby="empty-heading">
   <span class="empty-icon" aria-hidden="true">

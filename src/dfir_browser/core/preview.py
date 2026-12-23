@@ -20,6 +20,7 @@ from .filesystem import FilesystemService
 from .index_models import validate_entry_id
 from .indexer import FilesystemIndexer
 from .models import TRUST_LABEL
+from .pcap import MAGICS as PCAP_MAGICS, PCAPNG_MAGIC, packet_page as read_packet_page, summarize as summarize_pcap
 
 logger = logging.getLogger("dfir_browser.preview")
 
@@ -57,6 +58,8 @@ MIME_BY_EXTENSION = {
 }
 
 MAGIC_TYPES = (
+    *((magic, "pcap_capture", "application/vnd.tcpdump.pcap") for magic in PCAP_MAGICS),
+    (PCAPNG_MAGIC, "pcapng_capture", "application/x-pcapng"),
     (b"regf", "windows_registry_hive", "application/x-windows-registry"),
     (b"MZ", "pe_executable", "application/vnd.microsoft.portable-executable"),
     (b"\x7fELF", "elf_executable", "application/x-elf"),
@@ -569,6 +572,8 @@ class FilePreviewService:
             header = handle.read(int(self.settings.preview_binary_sample))
             header_type, header_mime = self._classify(entry, header)
             effective = self._effective_mode(mode, header_type)
+            if effective == "pcap":
+                start = 0  # Packet records require the global header and record boundaries.
             if start > total_size:
                 start = total_size
             read_limit = size
@@ -627,6 +632,33 @@ class FilePreviewService:
                 content=encoded,
                 mime_type=header_mime,
                 lines_returned=encoded.count("\n") + 1 if encoded else 0,
+                byte_limit=read_limit,
+                sha256=copy.sha256,
+                warnings=warnings,
+            )
+        elif effective == "pcap":
+            try:
+                content, packet_count, parse_warnings = summarize_pcap(data)
+            except ValueError as exc:
+                raise PreviewRejected(str(exc), code="preview_pcap_invalid") from exc
+            warnings.extend(parse_warnings)
+            if len(data) < total_size:
+                warnings.append("Only the first requested bytes of this capture were analyzed")
+            result = PreviewResult(
+                evidence_id=record.evidence_id,
+                entry_id=entry.id,
+                filename=entry.basename,
+                evidence_path=entry.full_path,
+                detected_type=header_type,
+                preview_mode="pcap",
+                encoding=None,
+                offset=0,
+                returned_bytes=len(data),
+                total_size=total_size,
+                truncated=len(data) < total_size or bool(parse_warnings),
+                content=content,
+                mime_type=header_mime,
+                lines_returned=packet_count,
                 byte_limit=read_limit,
                 sha256=copy.sha256,
                 warnings=warnings,
@@ -727,7 +759,7 @@ class FilePreviewService:
             if line_next_offset > result.offset and line_next_offset < total_size:
                 result.next_offset = line_next_offset
                 result.has_more = True
-        if result.offset + result.returned_bytes < total_size:
+        if result.preview_mode != "pcap" and result.offset + result.returned_bytes < total_size:
             if result.next_offset is None:
                 result.next_offset = result.offset + result.returned_bytes
             result.has_more = True
@@ -1036,8 +1068,8 @@ class FilePreviewService:
     def download_copy(self, record, entry_id: Any) -> tuple[Path, str, int]:
         """Validated working copy for an explicit analyst download.
 
-        Bounded by ``preview_max_download_bytes``; nothing is written outside
-        the case export directory and the path is never caller-controlled.
+        Streams the complete validated working copy; nothing is written
+        outside the case export directory and the path is never caller-controlled.
         """
         entry = self.resolve_entry(record, entry_id)
         if str(entry.fls_type or "").startswith("l"):
@@ -1057,13 +1089,6 @@ class FilePreviewService:
                 code="preview_extract_unreadable",
                 details={"error": str(exc)},
             ) from exc
-        limit = int(self.settings.preview_max_download_bytes)
-        if size > limit:
-            raise PreviewRejected(
-                "extracted copy exceeds the download limit",
-                code="preview_download_too_large",
-                details={"size": size, "limit": limit},
-            )
         name = entry.basename or f"entry_{entry.id}.bin"
         self.audit.event(
             "file_download",
@@ -1072,6 +1097,33 @@ class FilePreviewService:
             details={"entry_id": entry.id, "inode": entry.inode, "bytes": size},
         )
         return copy.path, name, size
+
+    def pcap_page(self, record, entry_id: Any, *, cursor: int = 0,
+                  limit: int = 100, protocol: str = "", address: str = "",
+                  port: int | None = None, query: str = "") -> dict[str, Any]:
+        path, entry = self.pcap_path(record, entry_id)
+        try:
+            pcap_service = getattr(self, "pcap_service", None)
+            page = pcap_service.packet_page if pcap_service else read_packet_page
+            result = page(path, cursor=cursor, limit=limit,
+                          protocol=protocol, address=address, port=port,
+                          query=query)
+        except (ValueError, OSError) as exc:
+            raise PreviewRejected(str(exc), code="preview_pcap_invalid") from exc
+        self.audit.event("file_preview_pcap_page", evidence_id=record.evidence_id,
+                         request_id=get_correlation_id(),
+                         details={"entry_id": entry.id, "cursor": cursor,
+                                  "limit": limit, "rows": len(result["rows"])})
+        return {"trust": TRUST_LABEL, "entry_id": entry.id, **result}
+
+    def pcap_path(self, record, entry_id: Any) -> tuple[Path, Any]:
+        """Return a validated extracted capture and its indexed entry."""
+        entry = self.resolve_entry(record, entry_id)
+        copy = self._ensure_copy(record, entry)
+        with copy.path.open("rb") as handle:
+            if handle.read(4) not in {*PCAP_MAGICS, PCAPNG_MAGIC}:
+                raise PreviewRejected("file is not a PCAP capture", code="preview_pcap_invalid")
+        return copy.path, entry
 
     def image_bytes(self, record, entry_id: Any) -> tuple[dict[str, Any], bytes]:
         """Raw bytes of an allowlisted raster image, for inline display.
@@ -1133,6 +1185,8 @@ class FilePreviewService:
             return "registry"
         if requested == "text":
             return "text"
+        if header_type in {"pcap_capture", "pcapng_capture"}:
+            return "pcap"
         if header_type in IMAGE_TYPES:
             return "image"
         if header_type == "sqlite_database":

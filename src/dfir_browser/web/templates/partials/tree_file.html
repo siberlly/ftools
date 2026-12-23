@@ -119,6 +119,9 @@
            pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
            title="1-64 characters: A-Z, a-z, 0-9, underscore, hyphen">
     <button type="submit">Extract file</button>
+    <a class="btn btn-secondary"
+       href="/evidence/{{ entry.evidence_id }}/entries/{{ entry.entry_id }}/download"
+       title="Extract a read-only copy and download it through this browser">Extract &amp; download</a>
   </form>
   <div class="tree-extract-result" data-tree-extract-result></div>
   {% else %}
@@ -205,9 +208,13 @@
     </p>
     {% else %}
     <div class="entry-actions">
+      {% if entry.basename.lower().endswith(('.pcap', '.pcapng')) %}
+      <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/entries/{{ entry.entry_id }}/pcap/analyze">Analyze capture</a>
+      {% else %}
       <button type="button" class="tree-btn" data-preview-load data-preview-mode="auto">
         Preview content
       </button>
+      {% endif %}
     </div>
     {% endif %}
     <div id="preview-panel-{{ entry.entry_id }}" class="preview-panel-slot"

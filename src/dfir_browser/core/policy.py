@@ -34,19 +34,25 @@ class SecurityPolicy:
         self,
         allowed_roots: Sequence[Path | str],
         var_dir: Path | str,
+        case_file_roots: Sequence[Path | str] | None = None,
     ) -> None:
         if not allowed_roots:
             raise ValueError("at least one allowed evidence root is required")
         self.allowed_roots: tuple[Path, ...] = tuple(
             Path(root).expanduser().resolve() for root in allowed_roots
         )
+        self.case_file_roots: tuple[Path, ...] = tuple(dict.fromkeys(
+            Path(root).expanduser().resolve()
+            for root in (case_file_roots if case_file_roots is not None else allowed_roots)
+        ))
         self.var_dir = Path(var_dir).expanduser().resolve()
 
-    def _within_allowed_roots(self, resolved: Path) -> bool:
-        return any(resolved.is_relative_to(root) for root in self.allowed_roots)
+    def _within_allowed_roots(self, resolved: Path, roots: tuple[Path, ...] | None = None) -> bool:
+        return any(resolved.is_relative_to(root) for root in (roots or self.allowed_roots))
 
     def browse_directory(
-        self, raw_path: str | None, *, limit: int = 2000, evidence_only: bool = True
+        self, raw_path: str | None, *, limit: int = 2000,
+        evidence_only: bool = True, show_all_files: bool = False,
     ) -> dict[str, Any]:
         """List one directory for the evidence picker, bounded to the allowlist.
 
@@ -57,8 +63,9 @@ class SecurityPolicy:
         entries: list[dict[str, Any]] = []
         warnings: list[str] = []
         truncated = False
+        roots = self.allowed_roots if evidence_only else self.case_file_roots
         if not raw_path or not str(raw_path).strip():
-            for root in self.allowed_roots:
+            for root in roots:
                 entries.append(
                     {
                         "name": root.name or str(root),
@@ -70,7 +77,7 @@ class SecurityPolicy:
             return {
                 "path": "",
                 "parent": None,
-                "roots": [str(root) for root in self.allowed_roots],
+                "roots": [str(root) for root in roots],
                 "entries": entries,
                 "truncated": False,
                 "warnings": warnings,
@@ -79,7 +86,7 @@ class SecurityPolicy:
         text = str(raw_path)
         if "\x00" in text:
             raise PolicyError("path contains a NUL byte")
-        candidate = Path(text)
+        candidate = Path(text).expanduser()
         if not candidate.is_absolute():
             raise PolicyError("path must be absolute")
         try:
@@ -90,14 +97,13 @@ class SecurityPolicy:
             raise PolicyError(f"cannot resolve path: {exc}") from exc
         if not resolved.is_dir():
             raise PolicyError("path is not a directory")
-        if not self._within_allowed_roots(resolved):
-            roots = ", ".join(str(root) for root in self.allowed_roots)
-            raise PolicyError(f"path is outside the allowed roots: {roots}")
+        if not self._within_allowed_roots(resolved, roots):
+            raise PolicyError("path is outside the allowed roots")
 
         parent = None
-        if resolved not in self.allowed_roots:
+        if resolved not in roots:
             parent = str(resolved.parent)
-            if not self._within_allowed_roots(resolved.parent.resolve()):
+            if not self._within_allowed_roots(resolved.parent.resolve(), roots):
                 raise PolicyError("parent directory is outside the allowed roots")
 
         try:
@@ -115,7 +121,7 @@ class SecurityPolicy:
                     is_file = entry.is_file(follow_symlinks=False)
                 except OSError:
                     continue
-                if entry.name.startswith("."):
+                if evidence_only and not show_all_files and entry.name.startswith("."):
                     # Hidden entries are noise in an evidence picker.
                     continue
                 if is_symlink:
@@ -126,7 +132,7 @@ class SecurityPolicy:
                     except OSError:
                         warnings.append(f"skipped broken symlink {entry.name}")
                         continue
-                    if not self._within_allowed_roots(target) or not target.is_dir():
+                    if not self._within_allowed_roots(target, roots) or not target.is_dir():
                         warnings.append(
                             f"skipped symlink outside the allowed roots: {entry.name}"
                         )
@@ -145,7 +151,7 @@ class SecurityPolicy:
                 if not is_file:
                     continue
                 suffix = Path(entry.name).suffix.lower()
-                if evidence_only and suffix not in EVIDENCE_EXTENSIONS:
+                if evidence_only and not show_all_files and suffix not in EVIDENCE_EXTENSIONS:
                     continue
                 try:
                     size = entry.stat(follow_symlinks=False).st_size
@@ -169,7 +175,7 @@ class SecurityPolicy:
         return {
             "path": str(resolved),
             "parent": parent,
-            "roots": [str(root) for root in self.allowed_roots],
+            "roots": [str(root) for root in roots],
             "entries": entries,
             "truncated": truncated,
             "warnings": warnings,
@@ -204,6 +210,23 @@ class SecurityPolicy:
             raise PolicyError(f"evidence path is outside the allowed roots: {roots}")
         if not os.access(resolved, os.R_OK):
             raise PolicyError("evidence path is not readable")
+        return resolved
+
+    def validate_case_file_path(self, raw_path: str) -> Path:
+        """Validate an arbitrary local file selected for a case attachment."""
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+            raise PolicyError("file path must be a non-empty absolute path")
+        candidate = Path(raw_path).expanduser()
+        if not candidate.is_absolute():
+            raise PolicyError("file path must be absolute")
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError as exc:
+            raise PolicyError(f"cannot resolve file path: {exc}") from exc
+        if not resolved.is_file() or not self._within_allowed_roots(resolved, self.case_file_roots):
+            raise PolicyError("file must be a regular file inside an allowed root")
+        if not os.access(resolved, os.R_OK):
+            raise PolicyError("file is not readable")
         return resolved
 
     @staticmethod
@@ -253,13 +276,15 @@ class SecurityPolicy:
         if not resolved_case.is_relative_to(cases_root_resolved):
             raise PolicyError("case directory escapes the cases root")
         exports = resolved_case / "exports"
+        if exports.is_symlink():
+            raise PolicyError("case exports directory must not be a symlink")
         try:
             exports.mkdir(parents=True, exist_ok=True, mode=0o700)
         except FileExistsError as exc:
             raise PolicyError("case exports path is not a directory") from exc
         resolved_exports = exports.resolve()
-        if not resolved_exports.is_relative_to(cases_root_resolved):
-            raise PolicyError("exports directory escapes the cases root")
+        if not resolved_exports.is_relative_to(resolved_case):
+            raise PolicyError("exports directory escapes its case")
         return resolved_exports
 
     @staticmethod

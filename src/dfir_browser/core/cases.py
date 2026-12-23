@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import hashlib
+import re
 import shutil
 import tempfile
 import threading
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -159,7 +162,121 @@ class CaseManager:
                     continue
         return {"bytes": total, "files": files, "evidence_count": self.evidence_count(case_id)}
 
+    def _files_dir(self, case_id: str) -> Path:
+        self.get(case_id)
+        exports = self.policy.case_exports_dir(case_id)
+        files_dir = exports.parent / "files"
+        if files_dir.is_symlink():
+            raise CaseError("case files directory must not be a symlink", code="case_unsafe_path")
+        files_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        resolved = files_dir.resolve()
+        if resolved.parent != exports.parent:
+            raise CaseError("case files directory escapes its case", code="case_unsafe_path")
+        return resolved
+
+    def list_files(self, case_id: str) -> list[dict[str, Any]]:
+        files_dir = self._files_dir(case_id)
+        manifest = files_dir / "manifest.json"
+        if not manifest.exists():
+            return []
+        try:
+            items = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CaseError("case file manifest is unreadable", code="case_files_corrupt") from exc
+        if not isinstance(items, list):
+            raise CaseError("case file manifest is invalid", code="case_files_corrupt")
+        return items
+
+    def add_file(self, case_id: str, filename: str, source, *, max_bytes: int = 1024 * 1024 * 1024) -> dict[str, Any]:
+        files_dir = self._files_dir(case_id)
+        display_name = Path(filename.replace("\\", "/")).name.strip()
+        if (not display_name or display_name in {".", ".."} or len(display_name) > 255
+                or any(ord(char) < 32 for char in display_name)):
+            raise CaseError("file name is invalid", code="case_file_invalid")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", display_name).strip("._-")[:120] or "file"
+        with self._lock:
+            item_id = uuid.uuid4().hex
+            stored = f"{item_id}_{safe_name}"
+            fd, temporary = tempfile.mkstemp(prefix=".upload.", dir=files_dir)
+            size = 0
+            digest = hashlib.sha256()
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise CaseError("file exceeds 1 GiB case upload limit", code="case_file_too_large")
+                        output.write(chunk)
+                        digest.update(chunk)
+                    output.flush()
+                    os.fsync(output.fileno())
+                destination = files_dir / stored
+                os.replace(temporary, destination)
+                item = {"id": item_id, "name": display_name, "stored": stored,
+                        "size": size, "sha256": digest.hexdigest(), "added_at": utc_now_iso()}
+                try:
+                    items = self.list_files(case_id)
+                    items.append(item)
+                    manifest = files_dir / "manifest.json"
+                    manifest_fd, manifest_temp = tempfile.mkstemp(prefix=".manifest.", dir=files_dir)
+                    try:
+                        with os.fdopen(manifest_fd, "w", encoding="utf-8") as handle:
+                            json.dump(items, handle)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.replace(manifest_temp, manifest)
+                    finally:
+                        if os.path.exists(manifest_temp):
+                            os.unlink(manifest_temp)
+                except Exception:
+                    destination.unlink(missing_ok=True)
+                    raise
+                return item
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+
+    def file_for_download(self, case_id: str, item_id: str) -> tuple[Path, dict[str, Any]]:
+        if not re.fullmatch(r"[0-9a-f]{32}", item_id):
+            raise CaseError("invalid file id", code="case_file_invalid")
+        files_dir = self._files_dir(case_id)
+        item = next((row for row in self.list_files(case_id) if row.get("id") == item_id), None)
+        if item is None:
+            raise CaseError("case file not found", code="case_file_not_found")
+        path = files_dir / item["stored"]
+        if path.is_symlink() or not path.resolve(strict=True).is_relative_to(files_dir):
+            raise CaseError("case file path is unsafe", code="case_unsafe_path")
+        return path, item
+
+    def delete_file(self, case_id: str, item_id: str) -> None:
+        with self._lock:
+            path, item = self.file_for_download(case_id, item_id)
+            files_dir = path.parent
+            remaining = [row for row in self.list_files(case_id) if row.get("id") != item_id]
+            manifest = files_dir / "manifest.json"
+            fd, temporary = tempfile.mkstemp(prefix=".manifest.", dir=files_dir)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(remaining, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                tombstone = files_dir / f".deleting.{item_id}"
+                os.replace(path, tombstone)
+                try:
+                    os.replace(temporary, manifest)
+                except OSError:
+                    os.replace(tombstone, path)
+                    raise
+                tombstone.unlink(missing_ok=True)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+
     def delete(self, case_id: str) -> None:
+        case_id = self.policy.validate_case_id(case_id)
         if self.evidence_count(case_id):
             raise CaseError("only empty cases can be deleted; archive this case instead", code="case_not_empty")
         with self._lock:
@@ -168,9 +285,18 @@ class CaseManager:
                 raise CaseError("open another case before deleting this one", code="case_is_active")
             if case_id not in value["cases"]:
                 raise CaseError("case not found", code="case_not_found")
+            root = self.policy.var_dir / "cases" / case_id
+            if root.is_symlink():
+                raise CaseError("case directory must not be a symlink", code="case_unsafe_path")
+            if self.list_files(case_id):
+                raise CaseError("remove case files before deleting this case", code="case_not_empty")
+            if root.exists():
+                cases_root = (self.policy.var_dir / "cases").resolve()
+                if not root.resolve().parent == cases_root:
+                    raise CaseError("case directory escapes cases root", code="case_unsafe_path")
+                try:
+                    shutil.rmtree(root)
+                except OSError as exc:
+                    raise CaseError(f"cannot remove case directory: {exc}", code="case_delete_failed") from exc
             del value["cases"][case_id]
             self._write(value)
-        root = (self.policy.var_dir / "cases" / case_id).resolve()
-        cases_root = (self.policy.var_dir / "cases").resolve()
-        if root.exists() and root.is_relative_to(cases_root) and not root.is_symlink():
-            shutil.rmtree(root)

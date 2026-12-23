@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -514,7 +515,7 @@ def test_index_static_assets_and_health(tmp_path: Path) -> None:
     client = make_real_client(tmp_path)[0]
     response = client.get("/")
     assert response.status_code == 200
-    assert "Register evidence" in response.text
+    assert "Add a file" in response.text
     assert CSRF_RE.search(response.text)
     assert "dfir_session" in response.headers.get("set-cookie", "")
     assert client.get("/static/htmx.min.js").status_code == 200
@@ -720,7 +721,7 @@ def test_registration_rejects_path_outside_allowlist_with_csrf(
     assert "outside the allowed roots" in response.text
 
 
-def test_registration_rejects_unsupported_extension_with_csrf(
+def test_registration_adds_other_file_type_to_case_with_csrf(
     tmp_path: Path,
 ) -> None:
     client, allowed = make_real_client(tmp_path)
@@ -731,8 +732,24 @@ def test_registration_rejects_unsupported_extension_with_csrf(
         "/evidence",
         data={"path": str(notes), "csrf_token": token},
     )
-    assert response.status_code == 400
-    assert "unsupported evidence extension" in response.text
+    assert response.status_code == 200
+    assert "notes.txt" in response.text
+    assert "Case files" in response.text
+
+
+def test_main_picker_path_accepts_pcap_into_case(tmp_path: Path) -> None:
+    client, allowed = make_real_client(tmp_path)
+    token = get_csrf(client)
+    capture = allowed / "traffic.pcap"
+    capture.write_bytes(b"\xd4\xc3\xb2\xa1" + struct.pack("<HHiiII", 2, 4, 0, 0, 65535, 1))
+    picker = client.get("/picker", params={"path": str(allowed)})
+    assert "traffic.pcap" in picker.text
+    added = client.post("/evidence", data={"path": str(capture), "csrf_token": token},
+                        follow_redirects=False)
+    assert added.status_code == 303
+    assert added.headers["location"] == "/#case-files"
+    home = client.get("/")
+    assert "traffic.pcap" in home.text
 
 
 # ---------------------------------------------------------------------------

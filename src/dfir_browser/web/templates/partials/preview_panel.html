@@ -15,7 +15,6 @@
     </span>
     <span class="badge kind">{{ pv.preview_mode }}</span>
     {% if pv.mime_type == 'inode/symlink' %}<span class="badge unalloc">symlink</span>{% endif %}
-    {% if pv.mime_type == 'inode/symlink' %}<span class="badge unalloc">symlink</span>{% endif %}
     {% if pv.encoding %}<span class="badge kind">{{ pv.encoding }}</span>{% endif %}
     {% endif %}
   </div>
@@ -193,6 +192,21 @@
     <code>X-Content-Type-Options: nosniff</code> and a sandbox CSP. SVG and other
     markup formats are never rendered as images. Untrusted evidence.
   </p>
+  {% elif pv.preview_mode == 'pcap' %}
+  <p><a class="tree-btn" href="/evidence/{{ evidence_id }}/entries/{{ entry_id }}/pcap/analyze">Open full capture analysis</a></p>
+  <p class="muted small-note">Packet summary from the bounded capture prefix. Payloads are not decoded. Times are UTC where available.</p>
+  <pre class="preview-text" data-preview-content tabindex="0" aria-label="PCAP packet summary">{{ pv.content }}</pre>
+  <div data-pcap-panel>
+    <h4>Browse all packets</h4>
+    <form data-pcap-filter class="preview-toolbar">
+      <label class="pcap-filter-query">Display filter <input name="query" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="tcp.port == 80 &amp;&amp; ip.src == 192.168.2.1"></label>
+      <button type="submit" class="tree-btn">Apply filter</button>
+    </form>
+    <p class="muted small-note">Wireshark-style: <code>tcp</code>, <code>udp</code>, <code>http</code>, <code>dns</code>, <code>ip.src</code>, <code>ip.addr</code>, <code>tcp.port</code>, <code>tcp.flags.syn</code>, <code>http.request.uri</code>, <code>dns.qry.name</code>, <code>contains</code>, <code>matches</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>.</p>
+    <p class="muted small-note" data-pcap-status></p>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>UTC time</th><th>Length</th><th>Protocol / endpoints</th></tr></thead><tbody data-pcap-rows></tbody></table></div>
+    <button type="button" class="tree-btn" data-pcap-next hidden>Next packets</button>
+  </div>
   {% elif pv.preview_mode == 'text' %}
   <div class="preview-scroll">
     <div class="preview-gutter" aria-hidden="true">{% for number in range(1, pv.lines_returned + 1) %}<span>{{ number }}</span>
@@ -206,6 +220,12 @@
   {% endif %}
 
   <div class="preview-nav entry-actions">
+    {% if pv.preview_mode == 'pcap' and pv.byte_limit < 1048576 and pv.total_size > pv.returned_bytes %}
+    <button type="button" class="tree-btn" data-preview-goto="0"
+            data-preview-mode="auto" data-preview-limit="262144">Show up to 256 KiB</button>
+    <button type="button" class="tree-btn" data-preview-goto="0"
+            data-preview-mode="auto" data-preview-limit="1048576">Show up to 1 MiB</button>
+    {% endif %}
     {% if pv.offset > 0 %}
     <button type="button" class="tree-btn"
             data-preview-goto="0">Back to start</button>

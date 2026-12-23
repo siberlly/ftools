@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }} - Case file{% endblock %}
+{% block content %}
+<a class="back-link" href="/#case-files">← Back to case files</a>
+<header class="page-header">
+  <div><h1>{{ item.name }}</h1><p class="page-summary">{{ kind }} · {{ item.size|filesize }}</p></div>
+  <a class="tree-btn" href="/cases/{{ case_id }}/files/{{ item.id }}/download">Download full file</a>
+</header>
+<section class="card">
+  <dl class="file-facts">
+    <dt>SHA-256</dt><dd><code>{{ item.sha256 }}</code></dd>
+    <dt>Added</dt><dd>{{ item.added_at }}</dd>
+  </dl>
+  {% if truncated %}<div class="alert warn">Preview shows only the first 64 KiB. Download the file for full analysis.</div>{% endif %}
+  {% if warnings %}<div class="alert warn"><ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="table-wrap"><pre class="preview-text case-file-preview-text" tabindex="0">{{ content }}</pre></div>
+</section>
+{% endblock %}

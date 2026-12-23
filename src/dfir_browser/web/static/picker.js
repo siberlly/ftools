@@ -1,6 +1,8 @@
 /* Evidence file picker: server-rendered listings, no client paths. */
 (function () {
   "use strict";
+  var pickerKind = "evidence";
+  var pickerTarget = "path";
 
   function dialog() {
     return document.querySelector("[data-picker-dialog]");
@@ -38,12 +40,14 @@
       });
   }
 
-  function open() {
+  function open(trigger) {
     var root = dialog();
     if (!root) return;
+    pickerKind = trigger.getAttribute("data-picker-kind") || "evidence";
+    pickerTarget = trigger.getAttribute("data-picker-target") || "path";
     if (typeof root.showModal === "function") root.showModal();
     else root.setAttribute("open", "open");
-    load("/picker");
+    load("/picker?kind=" + encodeURIComponent(pickerKind));
   }
 
   function close() {
@@ -56,7 +60,7 @@
   document.addEventListener("click", function (event) {
     if (event.target.closest("[data-picker-open]")) {
       event.preventDefault();
-      open();
+      open(event.target.closest("[data-picker-open]"));
       return;
     }
     if (event.target.closest("[data-picker-close]")) {
@@ -68,13 +72,14 @@
     if (nav) {
       event.preventDefault();
       var path = nav.getAttribute("data-picker-go") || "";
-      load("/picker" + (path ? "?path=" + encodeURIComponent(path) : ""));
+      load("/picker?kind=" + encodeURIComponent(pickerKind) +
+        (path ? "&path=" + encodeURIComponent(path) : ""));
       return;
     }
     var file = event.target.closest("[data-picker-file]");
     if (file) {
       event.preventDefault();
-      var input = document.getElementById("path");
+      var input = document.getElementById(pickerTarget);
       if (input) {
         input.value = file.getAttribute("data-picker-file") || "";
         input.dispatchEvent(new Event("input", { bubbles: true }));

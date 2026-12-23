@@ -83,6 +83,23 @@ EXPECTED_TOOLS = {
     "shellbags_search",
     "shellbags_tree",
 
+    "pcap_summary",
+    "pcap_packets",
+    "pcap_packet_detail",
+    "pcap_follow_stream",
+    "pcap_http_objects",
+    "pcap_hosts",
+    "pcap_flows",
+    "pcap_dns",
+    "pcap_tls",
+    "pcap_artifact_summary",
+    "pcap_files",
+    "pcap_images",
+    "pcap_messages",
+    "pcap_credentials",
+    "pcap_parameters",
+    "pcap_keywords",
+
 }
 
 
@@ -93,7 +110,7 @@ def tools_by_name():
 
 def test_tool_set_includes_timeline_and_related_artifacts() -> None:
     assert set(tools_by_name()) == EXPECTED_TOOLS
-    assert len(EXPECTED_TOOLS) == 58
+    assert len(EXPECTED_TOOLS) == 74
 
 
 def test_tool_annotations() -> None:
@@ -153,6 +170,14 @@ def test_tool_annotations() -> None:
     assert tools["lookup_file_hash_virustotal"].annotations.idempotentHint is False
     assert tools["lookup_file_hash_virustotal"].annotations.openWorldHint is True
     assert tools["filesystem_list"].annotations.idempotentHint is True
+    for name in ("pcap_summary", "pcap_packets", "pcap_packet_detail",
+                 "pcap_follow_stream", "pcap_http_objects", "pcap_hosts",
+                 "pcap_flows", "pcap_dns", "pcap_tls",
+                 "pcap_artifact_summary", "pcap_files", "pcap_images",
+                 "pcap_messages", "pcap_credentials", "pcap_parameters",
+                 "pcap_keywords"):
+        assert tools[name].annotations.readOnlyHint is False
+        assert tools[name].annotations.idempotentHint is True
 
 
 def test_descriptions_warn_about_untrusted_data_and_side_effects() -> None:

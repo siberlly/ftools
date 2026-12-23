@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+from html import escape
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
-from fastapi import FastAPI, Form, Query, Request, Response
+from fastapi import FastAPI, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -29,6 +30,7 @@ from ..core.index_models import (
     PaginatedEntries,
 )
 from ..core.models import DirectoryListing, EvidenceRecord, human_size
+from ..core.policy import EVIDENCE_EXTENSIONS, PolicyError
 from ..core.triage_models import TriageNotFoundError
 from ..core.virustotal import VirusTotalError, VirusTotalNotConfigured
 from ..core.registry.models import (
@@ -60,6 +62,86 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 
 USER_ERRORS = (DFIRError, OSError)
+
+
+def _pcap_http_files(path: Path, pcap_service) -> JSONResponse:
+    return JSONResponse({"ok": True, **pcap_service.http_metadata(path)})
+
+
+def _pcap_artifact_listing(path: Path, kind: str, pcap_service, params: dict) -> JSONResponse:
+    try:
+        payload = getattr(pcap_service, kind)(path, **params)
+    except (ValueError, *USER_ERRORS) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, **payload})
+
+
+def _is_loopback(request: Request) -> bool:
+    client = request.client.host if request.client else ""
+    return client in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+def _pcap_inventory(path: Path, kind: str, pcap_service, params: dict) -> JSONResponse:
+    try:
+        method = getattr(pcap_service, kind)
+        payload = method(path, **params)
+    except (ValueError, *USER_ERRORS) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, **payload})
+
+
+def _pcap_export(path: Path, base: Path, exports_root: Path, pcap_service) -> JSONResponse:
+    result = pcap_service.export_http_objects(path, base)
+    directory = result["directory"]
+    try:
+        relative = directory.relative_to(exports_root.resolve()).as_posix()
+    except ValueError:
+        relative = directory.name
+    return JSONResponse({"ok": True, "exported": result["count"], "directory": relative,
+                         "files": result["objects"], "limited": result["limited"]})
+
+
+def _pcap_export_token(value: str) -> str:
+    import re
+
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", value)[:80] or "capture"
+
+
+def _pcap_http_file(path: Path, object_id: int, mode: str, pcap_service) -> Response:
+    from ..core.pcap_http import RASTER_TYPES, preview_object
+
+    if mode not in ("preview", "image", "download"):
+        return JSONResponse({"ok": False, "error": "unsupported file mode"}, status_code=400)
+    result = pcap_service.http_objects(path)
+    if object_id < 1 or object_id > len(result["objects"]):
+        return JSONResponse({"ok": False, "error": "HTTP file does not exist"}, status_code=404)
+    obj = result["objects"][object_id - 1]
+    if mode == "preview":
+        return JSONResponse({"ok": True, **preview_object(obj)})
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+               "Content-Security-Policy": "sandbox"}
+    if mode == "image":
+        if obj["media_type"] not in RASTER_TYPES:
+            return JSONResponse({"ok": False, "error": "inline preview supports raster images only"},
+                                status_code=400)
+        return Response(content=obj["body"], media_type=obj["media_type"], headers=headers)
+    headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(obj["name"])
+    return Response(content=obj["body"], media_type="application/octet-stream", headers=headers)
+
+
+def _pcap_reveal_credential(request: Request, path: Path, ordinal: int,
+                            pcap_service) -> JSONResponse:
+    if not _is_loopback(request):
+        return JSONResponse(
+            {"ok": False, "error": "credential reveal is limited to local (loopback) clients"},
+            status_code=403,
+        )
+    try:
+        payload = pcap_service.reveal_credential(path, ordinal)
+    except (ValueError, *USER_ERRORS) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, **payload},
+                        headers={"Cache-Control": "no-store"})
 
 
 def _csrf_forbidden(exc: Exception) -> HTMLResponse:
@@ -421,6 +503,7 @@ def create_app(
             "evidences": evidences,
             "cases": cases,
             "active_case": active_case_data,
+            "case_files": services.cases.list_files(active_case_data["case_id"]) if hasattr(services, "cases") else [],
             "allowed_roots": [str(root) for root in settings.allowed_roots],
             "error": error or registry_error,
         }
@@ -430,25 +513,346 @@ def create_app(
         return render(request, "index.html", index_context())
 
     @app.get("/picker", response_class=HTMLResponse)
-    def evidence_picker(request: Request, path: str | None = None) -> HTMLResponse:
+    def evidence_picker(request: Request, path: str | None = None, kind: str = "evidence") -> HTMLResponse:
         try:
-            listing = services.policy.browse_directory(path)
+            if kind == "case":
+                selected_path = path or str(services.policy.case_file_roots[0])
+            else:
+                home = Path.home().resolve()
+                selected_path = path or (str(home) if home in services.policy.allowed_roots else None)
+            listing = services.policy.browse_directory(
+                selected_path, evidence_only=kind != "case", show_all_files=True
+            )
         except USER_ERRORS as exc:
             return render(
                 request,
                 "partials/picker_listing.html",
-                {"listing": None, "error": str(exc), "path": path or ""},
+                {"listing": None, "error": str(exc), "path": path or "", "kind": kind},
             )
         return render(
             request,
             "partials/picker_listing.html",
-            {"listing": listing, "error": None, "path": listing["path"]},
+            {"listing": listing, "error": None, "path": listing["path"], "kind": kind,
+             "home_path": str(Path.home().resolve())},
         )
 
-    @app.get("/picker/api")
-    def evidence_picker_api(path: str | None = None) -> JSONResponse:
+    @app.post("/cases/files/upload")
+    def upload_case_file(request: Request, upload: UploadFile = File(...),
+                         csrf_token: str | None = Form(None)) -> Response:
         try:
-            listing = services.policy.browse_directory(path)
+            csrf.validate(request, csrf_token)
+        except CsrfRejected as exc:
+            return _csrf_forbidden(exc)
+        try:
+            case_id = services.cases.active().case_id
+            services.cases.add_file(case_id, upload.filename or "", upload.file)
+        except USER_ERRORS as exc:
+            return render(request, "index.html", index_context(error=str(exc)), status_code=400)
+        finally:
+            upload.file.close()
+        return RedirectResponse(url="/#case-files", status_code=303)
+
+    @app.post("/cases/files/path")
+    def add_case_file_path(request: Request, path: str = Form(...),
+                           csrf_token: str | None = Form(None)) -> Response:
+        try:
+            csrf.validate(request, csrf_token)
+        except CsrfRejected as exc:
+            return _csrf_forbidden(exc)
+        try:
+            source = services.policy.validate_case_file_path(path)
+            with source.open("rb") as handle:
+                services.cases.add_file(services.cases.active().case_id, source.name, handle)
+        except USER_ERRORS as exc:
+            return render(request, "index.html", index_context(error=str(exc)), status_code=400)
+        return RedirectResponse(url="/#case-files", status_code=303)
+
+    @app.get("/cases/{case_id}/files/{item_id}/download")
+    def download_case_file(case_id: str, item_id: str) -> Response:
+        try:
+            path, item = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=404)
+        return FileResponse(path, filename=item["name"], media_type="application/octet-stream",
+                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @app.get("/cases/{case_id}/files/{item_id}/preview", response_class=HTMLResponse)
+    def preview_case_file(request: Request, case_id: str, item_id: str) -> HTMLResponse:
+        from ..core.pcap import MAGICS, PCAPNG_MAGIC
+        from ..core.preview import decode_bytes, hexdump, looks_binary
+
+        try:
+            path, item = services.cases.file_for_download(case_id, item_id)
+            with path.open("rb") as handle:
+                data = handle.read(64 * 1024)
+            is_capture = data[:4] in MAGICS or data.startswith(PCAPNG_MAGIC)
+            if is_capture:
+                return RedirectResponse(
+                    url=f"/cases/{case_id}/files/{item_id}/analyze", status_code=303
+                )
+            if looks_binary(data):
+                content, count, warnings = hexdump(data), 0, []
+                kind = "Hex preview"
+            else:
+                content, _, warnings = decode_bytes(data, final=len(data) == item["size"])
+                count = 0
+                kind = "Text preview"
+            return render(request, "case_file_preview.html", {
+                "case_id": case_id, "item": item, "content": content,
+                "kind": kind, "warnings": warnings,
+                "truncated": len(data) < item["size"],
+            })
+        except (ValueError, *USER_ERRORS) as exc:
+            return HTMLResponse(f"Preview unavailable: {escape(str(exc))}", status_code=400)
+
+    @app.get("/cases/{case_id}/files/{item_id}/analyze", response_class=HTMLResponse)
+    def analyze_case_capture(request: Request, case_id: str, item_id: str) -> Response:
+        from ..core.pcap import MAGICS, PCAPNG_MAGIC
+
+        try:
+            path, item = services.cases.file_for_download(case_id, item_id)
+            with path.open("rb") as handle:
+                signature = handle.read(4)
+            if signature not in {*MAGICS, PCAPNG_MAGIC}:
+                raise ValueError("file is not a PCAP or PCAPNG capture")
+        except (ValueError, *USER_ERRORS) as exc:
+            return HTMLResponse(f"Capture analysis unavailable: {escape(str(exc))}", status_code=400)
+        base = f"/cases/{case_id}/files/{item_id}"
+        return render(request, "pcap_analysis.html", {
+            "filename": item["name"], "file_size": item["size"],
+            "back_url": "/#case-files", "download_url": base + "/download",
+            "summary_url": base + "/analysis/summary",
+            "packets_url": base + "/pcap/packets",
+            "files_url": base + "/pcap/files",
+            "export_url": base + "/pcap/export",
+            "hosts_url": base + "/pcap/hosts",
+            "flows_url": base + "/pcap/flows",
+            "dns_url": base + "/pcap/dns",
+            "tls_url": base + "/pcap/tls",
+            "artifacts_base": base + "/pcap/artifacts",
+        })
+
+    @app.get("/cases/{case_id}/files/{item_id}/analysis/summary")
+    def case_capture_summary(case_id: str, item_id: str) -> JSONResponse:
+        from ..core.pcap import analyze_capture
+
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            result = services.pcap.summary(path)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **result})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/packets")
+    def case_file_packets(case_id: str, item_id: str, cursor: int = 0,
+                          limit: int = 100, protocol: str = "",
+                          address: str = "", port: int | None = None,
+                          query: str = "") -> JSONResponse:
+        from ..core.pcap import packet_page
+
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            payload = services.pcap.packet_page(path, cursor=cursor, limit=limit,
+                                  protocol=protocol, address=address, port=port,
+                                  query=query)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/packets/{number}")
+    def case_packet_detail(case_id: str, item_id: str, number: int) -> JSONResponse:
+        from ..core.pcap_detail import packet_detail
+
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            payload = services.pcap.packet_detail(path, number)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/streams/{number}")
+    def case_follow_stream(case_id: str, item_id: str, number: int) -> JSONResponse:
+        from ..core.pcap_detail import follow_tcp_stream
+
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            payload = services.pcap.follow_stream(path, number)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/files")
+    def case_http_files(case_id: str, item_id: str) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            return _pcap_http_files(path, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/files/{object_id}")
+    def case_http_file(case_id: str, item_id: str, object_id: int,
+                       mode: str = "preview") -> Response:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            return _pcap_http_file(path, object_id, mode, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/cases/{case_id}/files/{item_id}/pcap/export")
+    def case_export_http_files(request: Request, case_id: str, item_id: str,
+                               csrf_token: str | None = Form(None)) -> Response:
+        try:
+            csrf.validate(request, csrf_token)
+        except CsrfRejected as exc:
+            return _csrf_forbidden(exc)
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+            exports = services.policy.case_exports_dir(case_id)
+            return _pcap_export(path, exports / "pcap" / item_id, exports, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/hosts")
+    def case_pcap_hosts(case_id: str, item_id: str, query: str | None = None,
+                        page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_inventory(path, "hosts", services.pcap,
+                               {"query": query, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/flows")
+    def case_pcap_flows(case_id: str, item_id: str, query: str | None = None,
+                        protocol: str | None = None, address: str | None = None,
+                        port: int | None = None, page: int = 1,
+                        page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_inventory(path, "flows", services.pcap, {
+            "query": query, "protocol": protocol, "address": address, "port": port,
+            "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/dns")
+    def case_pcap_dns(case_id: str, item_id: str, qname: str | None = None,
+                      qtype: int | None = None, response: bool | None = None,
+                      transport: str | None = None, page: int = 1,
+                      page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_inventory(path, "dns", services.pcap, {
+            "qname": qname, "qtype": qtype, "response": response,
+            "transport": transport, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/tls")
+    def case_pcap_tls(case_id: str, item_id: str, sni: str | None = None,
+                      page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_inventory(path, "tls", services.pcap,
+                               {"sni": sni, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts")
+    def case_pcap_artifacts(case_id: str, item_id: str) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "artifact_summary", services.pcap, {})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/files")
+    def case_pcap_artifacts_files(case_id: str, item_id: str, kind: str = "file",
+                                  query: str | None = None, page: int = 1,
+                                  page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "files", services.pcap, {
+            "kind": kind, "query": query, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/messages")
+    def case_pcap_artifacts_messages(case_id: str, item_id: str,
+                                     query: str | None = None, protocol: str | None = None,
+                                     page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "messages", services.pcap, {
+            "query": query, "protocol": protocol, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/credentials")
+    def case_pcap_artifacts_credentials(case_id: str, item_id: str,
+                                        protocol: str | None = None, page: int = 1,
+                                        page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "credentials", services.pcap, {
+            "protocol": protocol, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/credentials/{ordinal}")
+    def case_pcap_reveal_credential(request: Request, case_id: str, item_id: str,
+                                    ordinal: int) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_reveal_credential(request, path, ordinal, services.pcap)
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/parameters")
+    def case_pcap_artifacts_parameters(case_id: str, item_id: str,
+                                       source: str | None = None, query: str | None = None,
+                                       page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "parameters", services.pcap, {
+            "source": source, "query": query, "page": page, "page_size": page_size})
+
+    @app.get("/cases/{case_id}/files/{item_id}/pcap/artifacts/keywords")
+    def case_pcap_artifacts_keywords(case_id: str, item_id: str, query: str,
+                                     page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path, _ = services.cases.file_for_download(case_id, item_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+        return _pcap_artifact_listing(path, "keywords", services.pcap, {
+            "query": query, "page": page, "page_size": page_size})
+
+    @app.post("/cases/{case_id}/files/{item_id}/delete")
+    def delete_case_file(request: Request, case_id: str, item_id: str,
+                         csrf_token: str | None = Form(None)) -> Response:
+        try:
+            csrf.validate(request, csrf_token)
+        except CsrfRejected as exc:
+            return _csrf_forbidden(exc)
+        try:
+            services.cases.delete_file(case_id, item_id)
+        except USER_ERRORS as exc:
+            return render(request, "index.html", index_context(error=str(exc)), status_code=400)
+        return RedirectResponse(url="/#case-files", status_code=303)
+
+    @app.get("/picker/api")
+    def evidence_picker_api(path: str | None = None, kind: str = "evidence") -> JSONResponse:
+        try:
+            if kind == "case":
+                selected_path = path or str(services.policy.case_file_roots[0])
+            else:
+                home = Path.home().resolve()
+                selected_path = path or (str(home) if home in services.policy.allowed_roots else None)
+            listing = services.policy.browse_directory(
+                selected_path, evidence_only=kind != "case", show_all_files=True
+            )
         except USER_ERRORS as exc:
             return JSONResponse(
                 {"ok": False, "error": _error_payload(exc)}, status_code=400
@@ -461,12 +865,19 @@ def create_app(
         request: Request,
         path: str = Form(...),
         csrf_token: str | None = Form(None),
-    ) -> HTMLResponse:
+    ) -> Response:
         try:
             csrf.validate(request, csrf_token)
         except CsrfRejected as exc:
             return _csrf_forbidden(exc)
         try:
+            if Path(path).suffix.lower() not in EVIDENCE_EXTENSIONS:
+                if not hasattr(services, "cases"):
+                    raise PolicyError("case files are unavailable")
+                source = services.policy.validate_case_file_path(path)
+                with source.open("rb") as handle:
+                    services.cases.add_file(services.cases.active().case_id, source.name, handle)
+                return RedirectResponse(url="/#case-files", status_code=303)
             if hasattr(services, "cases"):
                 record = services.evidence.register(path, case_id=services.cases.active().case_id)
             else:
@@ -1214,6 +1625,241 @@ def create_app(
             )
         payload["ok"] = True
         return JSONResponse(payload)
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/packets")
+    def entry_pcap_packets(
+        evidence_id: str, entry_id: str, cursor: int = 0, limit: int = 100,
+        protocol: str = "", address: str = "", port: int | None = None,
+        query: str = "",
+    ) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            payload = services.preview.pcap_page(
+                record, entry_id, cursor=cursor, limit=limit,
+                protocol=protocol, address=address, port=port, query=query,
+            )
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/packets/{number}")
+    def entry_packet_detail(evidence_id: str, entry_id: str, number: int) -> JSONResponse:
+        from ..core.pcap_detail import packet_detail
+
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            payload = services.pcap.packet_detail(path, number)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/streams/{number}")
+    def entry_follow_stream(evidence_id: str, entry_id: str, number: int) -> JSONResponse:
+        from ..core.pcap_detail import follow_tcp_stream
+
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            payload = services.pcap.follow_stream(path, number)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/files")
+    def entry_http_files(evidence_id: str, entry_id: str) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            return _pcap_http_files(path, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/files/{object_id}")
+    def entry_http_file(evidence_id: str, entry_id: str, object_id: int,
+                        mode: str = "preview") -> Response:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            return _pcap_http_file(path, object_id, mode, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/evidence/{evidence_id}/entries/{entry_id}/pcap/export")
+    def entry_export_http_files(request: Request, evidence_id: str, entry_id: str,
+                                csrf_token: str | None = Form(None)) -> Response:
+        try:
+            csrf.validate(request, csrf_token)
+        except CsrfRejected as exc:
+            return _csrf_forbidden(exc)
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            exports = services.policy.case_exports_dir(record.case_id)
+            token = _pcap_export_token(f"{evidence_id}_{entry_id}")
+            return _pcap_export(path, exports / "pcap" / token, exports, services.pcap)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/hosts")
+    def entry_pcap_hosts(evidence_id: str, entry_id: str, query: str | None = None,
+                         page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_inventory(path, "hosts", services.pcap,
+                               {"query": query, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/flows")
+    def entry_pcap_flows(evidence_id: str, entry_id: str, query: str | None = None,
+                         protocol: str | None = None, address: str | None = None,
+                         port: int | None = None, page: int = 1,
+                         page_size: int = 100) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_inventory(path, "flows", services.pcap, {
+            "query": query, "protocol": protocol, "address": address, "port": port,
+            "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/dns")
+    def entry_pcap_dns(evidence_id: str, entry_id: str, qname: str | None = None,
+                       qtype: int | None = None, response: bool | None = None,
+                       transport: str | None = None, page: int = 1,
+                       page_size: int = 100) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_inventory(path, "dns", services.pcap, {
+            "qname": qname, "qtype": qtype, "response": response,
+            "transport": transport, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/tls")
+    def entry_pcap_tls(evidence_id: str, entry_id: str, sni: str | None = None,
+                       page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_inventory(path, "tls", services.pcap,
+                               {"sni": sni, "page": page, "page_size": page_size})
+
+    def _entry_capture_path(evidence_id: str, entry_id: str) -> Path:
+        record = get_record(evidence_id)
+        path, _ = services.preview.pcap_path(record, entry_id)
+        return path
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts")
+    def entry_pcap_artifacts(evidence_id: str, entry_id: str) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "artifact_summary", services.pcap, {})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/files")
+    def entry_pcap_artifacts_files(evidence_id: str, entry_id: str, kind: str = "file",
+                                   query: str | None = None, page: int = 1,
+                                   page_size: int = 100) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "files", services.pcap, {
+            "kind": kind, "query": query, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/messages")
+    def entry_pcap_artifacts_messages(evidence_id: str, entry_id: str,
+                                      query: str | None = None, protocol: str | None = None,
+                                      page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "messages", services.pcap, {
+            "query": query, "protocol": protocol, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/credentials")
+    def entry_pcap_artifacts_credentials(evidence_id: str, entry_id: str,
+                                         protocol: str | None = None, page: int = 1,
+                                         page_size: int = 100) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "credentials", services.pcap, {
+            "protocol": protocol, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/credentials/{ordinal}")
+    def entry_pcap_reveal_credential(request: Request, evidence_id: str, entry_id: str,
+                                     ordinal: int) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_reveal_credential(request, path, ordinal, services.pcap)
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/parameters")
+    def entry_pcap_artifacts_parameters(evidence_id: str, entry_id: str,
+                                        source: str | None = None, query: str | None = None,
+                                        page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "parameters", services.pcap, {
+            "source": source, "query": query, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/artifacts/keywords")
+    def entry_pcap_artifacts_keywords(evidence_id: str, entry_id: str, query: str,
+                                      page: int = 1, page_size: int = 100) -> JSONResponse:
+        try:
+            path = _entry_capture_path(evidence_id, entry_id)
+        except USER_ERRORS as exc:
+            return JSONResponse({"ok": False, "error": _error_payload(exc)}, status_code=400)
+        return _pcap_artifact_listing(path, "keywords", services.pcap, {
+            "query": query, "page": page, "page_size": page_size})
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/analyze", response_class=HTMLResponse)
+    def analyze_evidence_capture(request: Request, evidence_id: str, entry_id: str) -> Response:
+        try:
+            record = get_record(evidence_id)
+            path, entry = services.preview.pcap_path(record, entry_id)
+        except USER_ERRORS as exc:
+            return HTMLResponse(f"Capture analysis unavailable: {escape(str(exc))}", status_code=400)
+        base = f"/evidence/{evidence_id}/entries/{entry_id}"
+        return render(request, "pcap_analysis.html", {
+            "filename": entry.basename, "file_size": path.stat().st_size,
+            "back_url": f"/evidence/{evidence_id}", "download_url": base + "/download",
+            "summary_url": base + "/pcap/analysis/summary",
+            "packets_url": base + "/pcap/packets",
+            "files_url": base + "/pcap/files",
+            "export_url": base + "/pcap/export",
+            "hosts_url": base + "/pcap/hosts",
+            "flows_url": base + "/pcap/flows",
+            "dns_url": base + "/pcap/dns",
+            "tls_url": base + "/pcap/tls",
+            "artifacts_base": base + "/pcap/artifacts",
+        })
+
+    @app.get("/evidence/{evidence_id}/entries/{entry_id}/pcap/analysis/summary")
+    def evidence_capture_summary(evidence_id: str, entry_id: str) -> JSONResponse:
+        from ..core.pcap import analyze_capture
+
+        try:
+            record = get_record(evidence_id)
+            path, _ = services.preview.pcap_path(record, entry_id)
+            payload = services.pcap.summary(path)
+        except (ValueError, *USER_ERRORS) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, **payload})
 
     @app.get("/evidence/{evidence_id}/entries/{entry_id}/download")
     def entry_download(evidence_id: str, entry_id: str) -> Response:

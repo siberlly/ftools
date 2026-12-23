@@ -79,6 +79,22 @@ EXPECTED_TOOLS = {
     "shellbags_tree",
 
     "start_timeline_index",
+    "pcap_summary",
+    "pcap_packets",
+    "pcap_packet_detail",
+    "pcap_follow_stream",
+    "pcap_http_objects",
+    "pcap_hosts",
+    "pcap_flows",
+    "pcap_dns",
+    "pcap_tls",
+    "pcap_artifact_summary",
+    "pcap_files",
+    "pcap_images",
+    "pcap_messages",
+    "pcap_credentials",
+    "pcap_parameters",
+    "pcap_keywords",
 }
 
 

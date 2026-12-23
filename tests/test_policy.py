@@ -128,6 +128,16 @@ def test_case_exports_rejects_symlinked_case_dir(policy_env, tmp_path: Path) -> 
         policy.case_exports_dir("evil")
 
 
+def test_case_exports_rejects_cross_case_symlink(policy_env) -> None:
+    policy, _, _ = policy_env
+    first = policy.case_exports_dir("first")
+    second = policy.case_exports_dir("second")
+    second.rmdir()
+    second.symlink_to(first, target_is_directory=True)
+    with pytest.raises(PolicyError, match="symlink"):
+        policy.case_exports_dir("second")
+
+
 def test_inode_validation() -> None:
     for valid, expected in (("0", 0), ("5", 5), ("1746", 1746), (83437, 83437)):
         assert SecurityPolicy.validate_inode(valid) == expected

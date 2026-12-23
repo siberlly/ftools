@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -45,6 +46,23 @@ def test_nonempty_case_cannot_be_deleted(tmp_path: Path) -> None:
     cases.open("case01")
     with pytest.raises(CaseError, match="only empty cases"):
         cases.delete("lab-02")
+
+
+def test_delete_rejects_case_symlink_without_deleting_target(tmp_path: Path) -> None:
+    cases, _ = manager(tmp_path)
+    cases.create("target", "Target")
+    cases.create("alias", "Alias")
+    cases.open("case01")
+    target = cases.policy.var_dir / "cases" / "target"
+    alias = cases.policy.var_dir / "cases" / "alias"
+    marker = target / "marker"
+    marker.write_text("keep")
+    shutil.rmtree(alias)
+    alias.symlink_to(target, target_is_directory=True)
+    with pytest.raises(CaseError, match="symlink"):
+        cases.delete("alias")
+    assert marker.read_text() == "keep"
+    assert cases.get("alias").case_id == "alias"
 
 
 def test_legacy_evidence_defaults_to_default_case() -> None:

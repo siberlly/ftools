@@ -87,6 +87,14 @@ _services: Services | None = None
 
 USER_ERRORS = (DFIRError, OSError)
 
+# PCAP queries may create or refresh the derived SQLite index on first use.
+PCAP_QUERY = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=False,
+    idempotentHint=True,
+    openWorldHint=False,
+)
+
 
 def get_services() -> Services:
     global _services
@@ -116,6 +124,29 @@ def _evidence_and_image(evidence_id: str):
     record = services.evidence.get(evidence_id)
     image = services.evidence.ensure_image(record)
     return services, record, image
+
+
+def _pcap_source(
+    evidence_id: str | None, entry_id: int | None,
+    case_id: str | None, item_id: str | None,
+):
+    services = get_services()
+    evidence_ref = evidence_id is not None or entry_id is not None
+    case_ref = case_id is not None or item_id is not None
+    if evidence_ref == case_ref:
+        raise ValueError("provide exactly one source: evidence_id + entry_id or case_id + item_id")
+    if evidence_ref:
+        if evidence_id is None or entry_id is None:
+            raise ValueError("both evidence_id and entry_id are required")
+        record = services.evidence.get(evidence_id)
+        path, _ = services.preview.pcap_path(record, entry_id)
+        source = {"evidence_id": evidence_id, "entry_id": entry_id}
+    else:
+        if case_id is None or item_id is None:
+            raise ValueError("both case_id and item_id are required")
+        path, _ = services.cases.file_for_download(case_id, item_id)
+        source = {"case_id": case_id, "item_id": item_id}
+    return services, path, source
 
 
 @mcp.tool(
@@ -1938,6 +1969,301 @@ def find_related_artifacts(evidence_id: str, entry_id: int, limit: int = 100) ->
         return _with_trust(get_services().investigation.related(evidence_id, entry_id, limit))
     except USER_ERRORS as exc:
         raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_summary",
+    description="Summarize a PCAP/PCAPNG capture: packet count, time span, protocols and top endpoints. Supply evidence_id + entry_id or case_id + item_id. The first call builds a derived SQLite index and may take time; later calls reuse it. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_summary(evidence_id: str | None = None, entry_id: int | None = None,
+                 case_id: str | None = None, item_id: str | None = None) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.summary(path)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_packets",
+    description="Paginate PCAP packet summaries by packet-number cursor, with optional protocol, IP address, port and display filter. At most 200 rows are returned; a display filter may scan the capture again. The first call may build a derived SQLite index. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_packets(evidence_id: str | None = None, entry_id: int | None = None,
+                 case_id: str | None = None, item_id: str | None = None,
+                 cursor: int = 0, limit: int = 100, protocol: str = "",
+                 address: str = "", port: int | None = None, query: str = "") -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            if limit < 1 or limit > 200:
+                raise ValueError("limit must be between 1 and 200")
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.packet_page(
+                path, cursor=cursor, limit=limit, protocol=protocol,
+                address=address, port=port, query=query,
+            )})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_packet_detail",
+    description="Inspect one PCAP packet by number using its indexed byte offset. Returns decoded headers and a bounded payload preview and hex dump. The first call may build a derived SQLite index. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_packet_detail(number: int, evidence_id: str | None = None,
+                       entry_id: int | None = None, case_id: str | None = None,
+                       item_id: str | None = None) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.packet_detail(path, number)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_follow_stream",
+    description="Reassemble both directions of the TCP stream containing one packet. The server scans the capture and returns at most 16 KiB of text per direction; total byte counts and truncation flags remain available. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_follow_stream(number: int, evidence_id: str | None = None,
+                       entry_id: int | None = None, case_id: str | None = None,
+                       item_id: str | None = None) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            result = services.pcap.follow_stream(path, number)
+            for direction in result["directions"]:
+                content = direction["text"]
+                direction["text_truncated"] = len(content) > 16_384
+                direction["text"] = content[:16_384]
+            return _with_trust({**source, **result})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_http_objects",
+    description="List metadata for reconstructed HTTP response bodies in a PCAP. Returns no body bytes. Page size is at most 100; first use may scan the capture and cache metadata in the derived SQLite index. TLS traffic requires decrypted data. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_http_objects(evidence_id: str | None = None, entry_id: int | None = None,
+                      case_id: str | None = None, item_id: str | None = None,
+                      page: int = 1, page_size: int = 50) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            if page < 1 or page_size < 1 or page_size > 100:
+                raise ValueError("page must be positive and page_size must be between 1 and 100")
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            result = services.pcap.http_metadata(path)
+            files = result.pop("files")
+            start = (page - 1) * page_size
+            return _with_trust({**source, **result, "items": files[start:start + page_size],
+                                "total": len(files), "page": page, "page_size": page_size,
+                                "has_more": start + page_size < len(files)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_hosts",
+    description="Persisted host inventory for a capture: per-IP packet/byte totals, sent/received direction, transport family mix, first/last packet and session count. Bounded pagination (page_size at most 200). The first call builds a derived SQLite inventory and may take time; later calls reuse it. Host addresses and totals are untrusted capture data. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_hosts(evidence_id: str | None = None, entry_id: int | None = None,
+               case_id: str | None = None, item_id: str | None = None,
+               query: str | None = None, page: int = 1,
+               page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.hosts(
+                path, query=query, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_flows",
+    description="Persisted flow inventory for a capture. Each row is one session: a TCP connection or UDP 4-tuple generation that is split when the tuple is reused (fresh SYN, post-reset or post-close). Includes packet/byte totals per direction, SYN/FIN/RST state, and TLS SNI/version when present. Bounded pagination (page_size at most 200) with query, protocol, IP and port filters. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_flows(evidence_id: str | None = None, entry_id: int | None = None,
+               case_id: str | None = None, item_id: str | None = None,
+               query: str | None = None, protocol: str | None = None,
+               address: str | None = None, port: int | None = None,
+               page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.flows(
+                path, query=query, protocol=protocol, address=address, port=port,
+                page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_dns",
+    description="Persisted DNS query/answer inventory for a capture (UDP and length-prefixed TCP). Filters by qname substring, qtype and response direction. Each record carries packet provenance, rcode, completeness and warning fields; answer data is bounded. No name resolution is performed. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_dns(evidence_id: str | None = None, entry_id: int | None = None,
+             case_id: str | None = None, item_id: str | None = None,
+             qname: str | None = None, qtype: int | None = None,
+             response: bool | None = None, transport: str | None = None,
+             page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.dns(
+                path, qname=qname, qtype=qtype, response=response,
+                transport=transport, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_tls",
+    description="Persisted cleartext TLS handshake metadata for a capture: SNI, negotiated version/cipher/ALPN and certificate subject/issuer/validity/SAN/fingerprint when present. Application data is never decrypted; encrypted sessions are flagged. Filters by SNI substring. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_tls(evidence_id: str | None = None, entry_id: int | None = None,
+             case_id: str | None = None, item_id: str | None = None,
+             sni: str | None = None, page: int = 1,
+             page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.tls(
+                path, sni=sni, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_artifact_summary",
+    description="Per-section counts for a capture's derived artifacts (hosts, sessions, files, images, messages, credentials, parameters, dns). Empty and unsupported sections are labelled explicitly rather than fabricated. Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_artifact_summary(evidence_id: str | None = None, entry_id: int | None = None,
+                          case_id: str | None = None, item_id: str | None = None) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.artifact_summary(path)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_files",
+    description="Files (default) or images reconstructed from unencrypted HTTP responses. Each item carries a stable SHA-256, MIME type, completeness, status, decoded flag and packet/session provenance. No body bytes are returned. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_files(evidence_id: str | None = None, entry_id: int | None = None,
+               case_id: str | None = None, item_id: str | None = None,
+               kind: str = "file", query: str | None = None,
+               page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.files(
+                path, kind=kind, query=query, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_images",
+    description="Images reconstructed from unencrypted HTTP responses (raster image MIME types only). Each item carries a stable SHA-256, MIME type, completeness and packet/session provenance. No image bytes are returned. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_images(evidence_id: str | None = None, entry_id: int | None = None,
+                case_id: str | None = None, item_id: str | None = None,
+                query: str | None = None, page: int = 1,
+                page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.files(
+                path, kind="image", query=query, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_messages",
+    description="Messages from unencrypted HTTP request/response exchanges and SMTP/POP3 mail. Each item carries a bounded body preview, sender/recipients/subject, completeness and provenance. Protocols that cannot be parsed accurately are reported in 'unsupported'. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_messages(evidence_id: str | None = None, entry_id: int | None = None,
+                  case_id: str | None = None, item_id: str | None = None,
+                  query: str | None = None, protocol: str | None = None,
+                  page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.messages(
+                path, query=query, protocol=protocol, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_credentials",
+    description="Cleartext credentials identified from HTTP Basic, FTP, POP3, IMAP and SMTP authentication. Secrets are ALWAYS redacted in this tool: only username, protocol, method, confidence and provenance are returned. Use the local web UI for an explicit reveal. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_credentials(evidence_id: str | None = None, entry_id: int | None = None,
+                     case_id: str | None = None, item_id: str | None = None,
+                     protocol: str | None = None, page: int = 1,
+                     page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.credentials(
+                path, protocol=protocol, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_parameters",
+    description="Parameters from HTTP URL query strings, url-encoded form bodies and DNS query metadata. Values are bounded capture data. Filter by source (http_query, http_form, dns) and free-text query. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_parameters(evidence_id: str | None = None, entry_id: int | None = None,
+                    case_id: str | None = None, item_id: str | None = None,
+                    source: str | None = None, query: str | None = None,
+                    page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source_name = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source_name, **services.pcap.parameters(
+                path, source=source, query=query, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
+
+
+@mcp.tool(
+    name="pcap_keywords",
+    description="Keyword search across indexed artifact metadata and bounded preview text: file/image names and URLs, message subjects and bodies, parameters, credential usernames and DNS names. Each hit reports its section, matching field and packet/session provenance. Named sensitive parameters are redacted, but other captured text may contain sensitive data. Bounded pagination (page_size at most 200). Supply one evidence or case source. " + UNTRUSTED_NOTE,
+    annotations=PCAP_QUERY,
+)
+def pcap_keywords(query: str, evidence_id: str | None = None, entry_id: int | None = None,
+                  case_id: str | None = None, item_id: str | None = None,
+                  page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    with correlation_scope("mcp"):
+        try:
+            services, path, source = _pcap_source(evidence_id, entry_id, case_id, item_id)
+            return _with_trust({**source, **services.pcap.keywords(
+                path, query, page=page, page_size=page_size)})
+        except (ValueError, *USER_ERRORS) as exc:
+            raise _fail(exc) from exc
 
 
 def main() -> None:
