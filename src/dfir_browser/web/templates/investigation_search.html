@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Global Search — DFIR Browser{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Tìm kiếm toàn cục</h1>
+    <p class="page-summary">Tìm đồng thời trong filesystem, registry/Amcache, event logs, browser artifacts, ShellBags, memory, PCAP và static triage.</p>
+  </div>
+  <a class="tree-btn" href="/investigation{% if case_id %}?case_id={{ case_id|urlencode }}{% endif %}">← Dashboard</a>
+</header>
+
+<section class="card">
+  <form class="form" method="get" action="/investigation/search">
+    <label>Từ khóa <input name="query" value="{{ query }}" placeholder="tên file, IP, domain, URL, hash, username, process…" autocomplete="off"></label>
+    <label>Kiểu tìm kiếm
+      <select name="search_type">
+        {% for opt in ['keyword', 'filename', 'path', 'ip', 'domain', 'url', 'hash', 'username', 'process'] %}
+        <option value="{{ opt }}"{% if search_type == opt %} selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Vụ việc
+      <select name="case_id">
+        <option value="">(tất cả)</option>
+        {% for c in cases %}<option value="{{ c.case_id }}"{% if c.case_id == case_id %} selected{% endif %}>{{ c.name }} ({{ c.case_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Từ thời điểm (ISO-8601 UTC) <input name="time_from" value="{{ time_from }}" placeholder="2024-01-01T00:00:00Z"></label>
+    <label>Đến thời điểm (ISO-8601 UTC) <input name="time_to" value="{{ time_to }}" placeholder="2024-12-31T23:59:59Z"></label>
+    <details>
+      <summary>Subsystem</summary>
+      <div class="entry-actions">
+        {% for sub in subsystem_options %}
+        <label class="small-note"><input type="checkbox" name="subsystems" value="{{ sub }}"{% if sub in subsystems %} checked{% endif %}> {{ sub }}</label>
+        {% endfor %}
+      </div>
+    </details>
+    <button type="submit">Tìm kiếm</button>
+  </form>
+  <p class="small-note muted">Chỉ subsystem có dữ liệu phù hợp được truy vấn; kết quả bị giới hạn theo từng subsystem và cảnh báo khi cắt bớt.</p>
+</section>
+
+{% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+
+{% if result %}
+<section class="card" aria-labelledby="search-result-heading">
+  <div class="detail-head">
+    <div>
+      <h2 id="search-result-heading">Kết quả tìm kiếm</h2>
+      <p class="muted small-note">{{ result.summary }}</p>
+    </div>
+    <span class="badge kind">{{ result.data.counts.total if result.data.counts else 0 }} kết quả</span>
+  </div>
+  {% for warning in result.warnings %}<div class="alert warn" role="status">{{ warning }}</div>{% endfor %}
+  {% if result.data['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Loại / nguồn</th><th>Bằng chứng</th><th>Thời gian</th><th>Tiêu đề &amp; mô tả</th><th>Phương thức truy vấn</th><th></th></tr></thead>
+      <tbody>
+      {% for item in result.data['items'] %}
+        <tr>
+          <td><span class="badge kind">{{ item.artifact_type }}</span><div class="small-note muted">{{ item.subsystem }} · {{ item.source_record_id }}</div></td>
+          <td class="small-note">{{ item.evidence_id or item.case_id or '—' }}</td>
+          <td class="small-note">{{ item.timestamp or 'chưa có' }}{% if item.raw_timestamp and item.raw_timestamp != item.timestamp %}<div class="muted">raw: {{ item.raw_timestamp }}</div>{% endif %}</td>
+          <td><strong>{{ item.title or '—' }}</strong><div class="small-note">{{ (item.description or '')[:220] }}</div>
+            <details><summary>Provenance</summary><pre class="small-note">{{ item.provenance|tojson(indent=2) }}</pre></details></td>
+          <td class="small-note">{{ item.query_method }}</td>
+          <td>{% if item.target_url and item.target_url.startswith('/') %}<a class="tree-btn" href="{{ item.target_url }}">Mở</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if result.pagination and result.pagination.pages > 1 %}
+  <nav class="entry-actions" aria-label="Phân trang">
+    {% if result.pagination.page > 1 %}
+    <a class="tree-btn" href="/investigation/search?query={{ query|urlencode }}&search_type={{ search_type|urlencode }}&case_id={{ case_id|urlencode }}&time_from={{ time_from|urlencode }}&time_to={{ time_to|urlencode }}{% for s in subsystems %}&subsystems={{ s|urlencode }}{% endfor %}&page={{ result.pagination.page - 1 }}">← Trang trước</a>
+    {% endif %}
+    <span class="small-note muted">Trang {{ result.pagination.page }}/{{ result.pagination.pages }}</span>
+    {% if result.pagination.has_more %}
+    <a class="tree-btn" href="/investigation/search?query={{ query|urlencode }}&search_type={{ search_type|urlencode }}&case_id={{ case_id|urlencode }}&time_from={{ time_from|urlencode }}&time_to={{ time_to|urlencode }}{% for s in subsystems %}&subsystems={{ s|urlencode }}{% endfor %}&page={{ result.pagination.page + 1 }}">Trang sau →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  <details>
+    <summary>Subsystem đã truy vấn / bỏ qua</summary>
+    <pre class="small-note">{{ result.data.searched_subsystems|tojson(indent=2) }}</pre>
+    <pre class="small-note">{{ result.data.skipped_subsystems|tojson(indent=2) }}</pre>
+  </details>
+  {% else %}<p class="muted small-note">Không có kết quả phù hợp.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

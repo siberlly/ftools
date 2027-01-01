@@ -1,0 +1,94 @@
+/* Live workspace presentation; existing forensic renderers retain their contracts. */
+.live-workspace-page { background: #f5f8f9; color: #253d46; }
+.live-workspace-page #main-content { max-width: 1800px; padding: 26px 24px 48px; }
+.live-workspace-page .brand-mark { color: #087c72; background: #d8f2ee; }
+.live-workspace-page [hidden] { display: none !important; }
+.lu-page-heading, .lu-composer-heading, .lu-composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.lu-page-heading h2 { margin: 3px 0; font-size: 27px; }
+.lu-page-heading p { margin: 0; color: #607781; font-size: 14px; }
+.lu-eyebrow { color: #607781; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.lu-runner-note { padding: 10px 14px; border: 1px solid #d6e8e5; border-radius: 8px; background: #edf8f5; color: #386761; font-size: 13px; }
+.live-workspace-page .live-session-header { padding: 18px 20px; border: 1px solid #dce6e8; background: white; box-shadow: none; }
+.live-workspace-page .live-header-main { flex-basis: 450px; }
+.live-workspace-page .live-objective { font-size: 23px; }
+.live-workspace-page .live-header-controls { flex-basis: 365px; gap: 9px; }
+.live-workspace-page .live-meta-line { gap: 6px 12px; }
+.live-workspace-page .live-scope-chips { max-height: 62px; overflow: auto; }
+.live-workspace-page .live-mode-btn { font-size: 12px; min-height: 34px; }
+.live-workspace-page .live-mode-btn[aria-pressed="true"] { color: #087c72; background: #e4f5f1; }
+.live-workspace-page .live-panel-toggles { font-size: 12px; }
+.live-workspace-page .live-layout { grid-template-columns: 230px minmax(0,1fr) 300px; gap: 16px; }
+.live-workspace-page .live-layout.hide-left { grid-template-columns: minmax(0,1fr) 300px; }
+.live-workspace-page .live-layout.hide-right { grid-template-columns: 230px minmax(0,1fr); }
+.live-workspace-page .live-layout.hide-left.hide-right { grid-template-columns: minmax(0,1fr); }
+.live-workspace-page .live-sidebar, .live-workspace-page .live-right { gap: 14px; top: 76px; }
+.live-workspace-page .live-panel { padding: 15px; background: #fff; border: 1px solid #dce6e8; border-radius: 10px; }
+.live-workspace-page .live-panel h2 { font-size: 14px; color: #29464f; }
+.live-workspace-page .live-panel-head { align-items: flex-start; flex-wrap: wrap; }
+.live-workspace-page .live-panel-head h2 { flex: 1; }
+.live-workspace-page .live-session-item { border-radius: 7px; padding: 10px; border: 1px solid #e4ebed; }
+.live-workspace-page .live-session-item.active { background: #e7f6f2; border-color: #aedbd2; color: #087469; }
+.live-workspace-page .live-session-sub code { display: none; }
+.live-workspace-page .live-session-list { max-height: 300px; overflow-y: auto; }
+.live-workspace-page .live-form { padding-top: 10px; }
+.live-workspace-page .live-form select, .live-workspace-page .live-form textarea { width: 100%; }
+.live-workspace-page .live-main-toolbar { background: #fff; border: 1px solid #dce6e8; border-radius: 10px; box-shadow: none; }
+.live-workspace-page .live-toolbar-row select { flex: 1 1 160px; }
+.live-workspace-page .live-toolbar-label { font-size: 12px; }
+.live-workspace-page .live-presentation { border: 1px solid #dce6e8; border-radius: 10px; box-shadow: none; min-height: 300px; background: #fff; }
+.live-workspace-page .live-empty-state { padding: 45px 24px; }
+.live-workspace-page .live-empty-state h2 { font-size: 21px; }
+.live-workspace-page .live-empty-state p { max-width: 480px; margin: 14px auto; }
+.lu-composer { padding: 18px; border: 1px solid #b6dcd4; border-radius: 10px; background: #fff; box-shadow: 0 3px 12px #1b675208; }
+.lu-composer h2 { margin: 4px 0 12px; font-size: 19px; }
+.lu-counter { color: #54717a; font-size: 12px; text-align: right; }
+.lu-composer textarea { display: block; width: 100%; min-height: 92px; padding: 12px; resize: vertical; border: 1px solid #cbdcdd; border-radius: 8px; font: inherit; font-size: 14px; color: #29464f; background: #fbfdfd; }
+.lu-composer textarea:focus { outline: 2px solid #159986; outline-offset: 2px; }
+.lu-composer textarea:disabled { background: #f4f6f7; }
+.lu-composer-bottom { margin-top: 12px; align-items: flex-start; }
+.lu-composer-bottom p { margin: 0; max-width: 370px; color: #607781; font-size: 12px; }
+.lu-composer button, .live-workspace-page .lu-primary, .live-workspace-page .btn-primary { flex-shrink: 0; padding: 9px 14px; border: 1px solid #087c72; border-radius: 7px; background: #087c72; color: #fff; }
+#live-composer-status { margin-top: 10px; color: #087469; font-size: 13px; }
+#live-composer-status:empty { display: none; }
+.lu-session-options { position: relative; }
+.lu-session-options > summary { min-height: 36px; padding: 7px 11px; border: 1px solid #dce6e8; border-radius: 7px; background: #fff; color: #42616b; cursor: pointer; font-size: 12px; }
+.lu-options-content { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; gap: 8px; width: 240px; padding: 12px; border: 1px solid #dce6e8; border-radius: 8px; background: #fff; box-shadow: 0 12px 35px #19384026; }
+.lu-options-content p { margin: 2px 0; color: #607781; font-size: 12px; }
+.live-workspace-page .live-link-btn { color: #087c72; }
+.live-workspace-page .live-request-card { border-color: #d9e8e5; background: #f7fbfa; }
+.live-workspace-page .live-request-card pre { max-height: 130px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-workspace-page .live-requests-panel { max-height: 440px; }
+.live-workspace-page .live-request-history-item { padding: 10px 0; border-bottom: 1px solid #e4ebed; }
+.live-workspace-page #live-agent-connection { flex-basis: 100%; color: #627780; }
+@media (max-width: 1180px) {
+ .live-workspace-page .live-layout { grid-template-columns: 210px minmax(0,1fr); }
+ .live-workspace-page .live-right { grid-column: 1 / -1; position: static; max-height: none; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .live-workspace-page .live-layout.hide-left { grid-template-columns: minmax(0,1fr); }
+ .live-workspace-page .live-layout.hide-right { grid-template-columns: 210px minmax(0,1fr); }
+}
+@media (max-width: 760px) {
+ .live-workspace-page #main-content { padding: 20px 14px 32px; }
+ .live-workspace-page .topbar-inner { flex-wrap: wrap; gap: 6px; padding-block: 10px; }
+ .live-workspace-page .brand, .live-workspace-page .nav-link { white-space: nowrap; }
+ .live-workspace-page .primary-nav { width: 100%; justify-content: space-between; margin-left: 0; }
+ .lu-page-heading { align-items: flex-start; }
+ .lu-page-heading .tree-btn { font-size: 12px; }
+ .lu-page-heading p { font-size: 13px; }
+ .live-workspace-page .live-layout, .live-workspace-page .live-layout.hide-right { display: flex; flex-direction: column; }
+ .live-workspace-page .live-main { order: 1; width: 100%; }
+ .live-workspace-page .live-sidebar { order: 2; position: static; max-height: none; width: 100%; }
+ .live-workspace-page .live-right { order: 3; display: flex; width: 100%; }
+ .live-workspace-page .live-session-header { padding: 14px; }
+ .live-workspace-page .live-header-main, .live-workspace-page .live-header-controls { flex-basis: auto; width: 100%; }
+ .live-workspace-page .live-header-actions { justify-content: flex-start; }
+ .live-workspace-page .live-meta-line > span:first-child { display: none; }
+ .lu-composer-heading, .lu-composer-bottom { flex-wrap: wrap; }
+ .lu-composer-bottom button { width: 100%; }
+ .live-workspace-page .live-mode-group { width: 100%; }
+ .live-workspace-page .live-mode-btn { flex: 1; }
+}
+.lu-no-session .live-session-header,
+.lu-no-session #live-toolbar,
+.lu-no-session #live-sidebar .live-panel:not(:first-child) {
+  display: none;
+}

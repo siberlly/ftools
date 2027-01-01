@@ -1,6 +1,6 @@
 <div class="detail-panel browser-correlation">
   <div class="detail-head">
-    <h3>Filesystem correlation</h3>
+    <h3>Hệ thống tệp correlation</h3>
     <span class="badge {% if correlation.confidence == 'high' %}ok{% elif correlation.confidence == 'none' %}unalloc{% else %}kind{% endif %}">
       confidence: {{ correlation.confidence }}
     </span>
@@ -8,7 +8,7 @@
   <p class="small-note muted">
     Download: {{ download.filename or "—" }}
     {% if download.received_bytes is not none %}· {{ download.received_bytes }} bytes{% endif %}
-    · target: <code>{{ download.target_path or "not recorded" }}</code>
+    · target: <code>{{ download.target_path or "chưa ghi" }}</code>
   </p>
   {% if correlation.reasons %}
   <ul class="small-note">
@@ -23,8 +23,8 @@
   {% if correlation.hits %}
   <div class="table-wrap">
     <table class="listing compact">
-      <thead><tr><th>Path</th><th class="num">MFT</th><th class="num">Size</th>
-      <th>Allocation</th><th class="num">Confidence</th><th>Reason</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Đường dẫn</th><th class="num">MFT</th><th class="num">Kích thước</th>
+      <th>Phân bổ</th><th class="num">Độ tin cậy</th><th>Lý do</th><th>Hành động</th></tr></thead>
       <tbody>
         {% for hit in correlation.hits %}
         <tr class="{% if hit.deleted %}deleted{% endif %}">
@@ -36,14 +36,14 @@
             {% elif hit.size_matches is sameas false %}<span class="badge unalloc">differs</span>{% endif %}
           </td>
           <td>
-            {% if hit.deleted %}<span class="badge deleted">deleted</span>
-            {% elif hit.allocated %}<span class="badge ok">allocated</span>
-            {% else %}<span class="badge unalloc">unallocated</span>{% endif %}
+            {% if hit.deleted %}<span class="badge deleted">đã xóa</span>
+            {% elif hit.allocated %}<span class="badge ok">đã cấp phát</span>
+            {% else %}<span class="badge unalloc">chưa cấp phát</span>{% endif %}
           </td>
           <td class="num">{{ "%.2f"|format(hit.confidence) }}</td>
           <td class="small-note">{{ hit.reason }}</td>
           <td class="nowrap">
-            <button type="button" class="link" data-reveal-entry="{{ hit.entry_id }}">Reveal</button>
+            <button type="button" class="link" data-reveal-entry="{{ hit.entry_id }}">Hiển thị</button>
           </td>
         </tr>
         {% endfor %}
@@ -51,7 +51,7 @@
     </table>
   </div>
   {% else %}
-  <p class="muted">No filesystem entry matches this download target.</p>
+  <p class="muted">Không có mục hệ thống tệp nào khớp đích tải xuống này.</p>
   {% endif %}
   <p class="muted small-note">
     Correlation is heuristic. A match does not prove the file came from this

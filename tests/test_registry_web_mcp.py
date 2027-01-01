@@ -49,7 +49,7 @@ def test_registry_tab_lists_hives(env) -> None:
     page = client.get(f"/evidence/{EVIDENCE}/registry")
     assert page.status_code == 200
     assert "Amcache.hve" in page.text
-    assert "Registry hives" in page.text
+    assert "Hive Registry" in page.text
     assert "sensitive" in page.text.lower()
     assert 'id="tab-registry"' in client.get(f"/evidence/{EVIDENCE}").text
 
@@ -148,8 +148,8 @@ def test_amcache_virustotal_requires_csrf_and_key(env, monkeypatch) -> None:
         data={"csrf_token": token},
     )
     assert response.status_code == 200
-    assert "not configured" in response.text.lower()
-    assert "No evidence file was uploaded" in response.text
+    assert "chưa được cấu hình" in response.text.lower()
+    assert "Không có tệp bằng chứng nào được tải lên" in response.text
 
 
 def test_registry_values_are_escaped(tmp_path) -> None:

@@ -245,7 +245,7 @@ def _collect_flows(path: Path) -> tuple[dict, int, bool]:
         a = (tcp["src"], tcp["sport"])
         b = (tcp["dst"], tcp["dport"])
         session = tracker.observe("TCP", a, b, packet=number, stamp=None,
-                                  flags=set(tcp["flags"]))
+                                  flags=set(tcp["flags"]), seq=tcp["seq"])
         if session is None:
             skipped_flows += 1
             continue

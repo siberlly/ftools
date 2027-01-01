@@ -147,11 +147,11 @@ def test_panel_shows_deletion_time_and_original_path(env):
     response = client.get(f"/evidence/{EVIDENCE}/recycle/{info}")
     assert response.status_code == 200
     body = response.text
-    assert "Deleted at (UTC)" in body
+    assert "Xóa lúc (UTC)" in body
     assert "2021-04-29T18:22:17.598000Z" in body
     assert "10-million-password-list-top-100.txt" in body
     assert "$I record" in body
-    assert "Open $R content entry" in body
+    assert "Mở mục nội dung $R" in body
     assert "untrusted" in body.lower()
 
 
@@ -159,7 +159,7 @@ def test_panel_for_non_recycle_entry(env):
     client, services, record = env
     other = entry_id(services, OTHER_PATH)
     body = client.get(f"/evidence/{EVIDENCE}/recycle/{other}").text
-    assert "not inside a Recycle Bin" in body
+    assert "không nằm trong Thùng rác" in body
 
 
 def test_json_endpoint(env):
@@ -231,7 +231,7 @@ def test_directory_listing_shows_deleted_time(env):
     )
     assert response.status_code == 200
     body = response.text
-    assert "Deleted at (UTC)" in body
+    assert "Xóa lúc (UTC)" in body
     assert "2021-04-29T18:22:17.598000Z" in body
     assert "10-million-password-list-top-100.txt" in body
 

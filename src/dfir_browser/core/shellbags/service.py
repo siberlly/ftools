@@ -17,6 +17,7 @@ from ..audit import get_correlation_id
 from ..config import Settings
 from ..errors import DFIRError
 from ..index_models import validate_entry_id
+from ..job_locks import JobLocks, recover_inactive_jobs
 from ..models import TRUST_LABEL
 from ..registry.detector import classify_entry as classify_registry_entry
 from .index import ShellbagStore, escape_like
@@ -80,7 +81,13 @@ class ShellbagService:
             max_workers=1, thread_name_prefix="dfir-shellbags"
         )
         self.store.ensure_schema()
-        interrupted = self.store.recover_interrupted()
+        self.job_locks = JobLocks(settings.var_dir, "shellbags")
+        interrupted = recover_inactive_jobs(
+            self.store.list_active_evidence(),
+            self.job_locks,
+            lambda key, message: self.store.mark_interrupted_evidence(key),
+            "process restarted before the shellbag index finished",
+        )
         if interrupted:
             logger.warning(
                 "marked %s shellbag index job(s) interrupted after restart",
@@ -190,17 +197,30 @@ class ShellbagService:
                 "state": self.store.state(record.evidence_id),
                 "note": "no shellbag hives found",
             }
-        if rebuild:
-            self.store.clear(record.evidence_id)
-        self.store.mark_running(record.evidence_id)
-        with self._lock:
-            future = self._executor.submit(
-                self._run, record.evidence_id, hives
-            )
-            self._futures[record.evidence_id] = future
-            future.add_done_callback(
-                lambda _f, key=record.evidence_id: self._forget(key)
-            )
+        lock_fd = self.job_locks.try_acquire(record.evidence_id)
+        if lock_fd is None:
+            return {
+                "started": False,
+                "state": self.store.state(record.evidence_id),
+                "note": "shellbag index is already running in another process",
+            }
+        try:
+            if rebuild:
+                self.store.clear(record.evidence_id)
+            self.store.mark_running(record.evidence_id)
+            with self._lock:
+                future = self._executor.submit(
+                    self._run, record.evidence_id, hives
+                )
+                self._futures[record.evidence_id] = future
+                future.add_done_callback(
+                    lambda _f, key=record.evidence_id, fd=lock_fd: self._finish_job(
+                        key, fd
+                    )
+                )
+        except Exception:
+            self.job_locks.release(lock_fd)
+            raise
         self.audit.event(
             "shellbag_index_start",
             evidence_id=record.evidence_id,
@@ -216,6 +236,10 @@ class ShellbagService:
     def _forget(self, evidence_id: str) -> None:
         with self._lock:
             self._futures.pop(evidence_id, None)
+
+    def _finish_job(self, evidence_id: str, lock_fd: int) -> None:
+        self._forget(evidence_id)
+        self.job_locks.release(lock_fd)
 
     def _run(self, evidence_id: str, hives: list[dict[str, Any]]) -> None:
         started = time.monotonic()
@@ -422,15 +446,31 @@ class ShellbagService:
                 )
             except Exception:  # noqa: BLE001
                 hive = None
-            if hive is not None and hive.extract_relpath:
+            if (
+                hive is not None
+                and hive.extract_relpath
+                and hive.path == entry.full_path
+                and (hive.inode is None or hive.inode == entry.inode)
+                and (hive.size is None or entry.size is None or hive.size == entry.size)
+            ):
                 candidate = self.settings.var_dir / hive.extract_relpath
                 validated = self._validate(candidate)
-                if validated is not None:
-                    return (
-                        validated,
-                        hive.extract_relpath,
-                        True,
-                    )
+                if validated is not None and hive.sha256:
+                    try:
+                        import hashlib
+
+                        digest = hashlib.sha256()
+                        with open(validated, "rb") as handle:
+                            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                                digest.update(block)
+                        if digest.hexdigest() == hive.sha256:
+                            return (
+                                validated,
+                                hive.extract_relpath,
+                                True,
+                            )
+                    except OSError:
+                        pass
         # 2) Reuse a previously extracted shellbag copy for this entry.
         marker = workdir / f"entry_{entry.id}.json"
         if marker.is_file():
@@ -441,7 +481,28 @@ class ShellbagService:
                 candidate = self.settings.var_dir / str(data.get("relpath"))
                 validated = self._validate(candidate)
                 if validated is not None:
-                    return validated, data.get("relpath"), True
+                    info = validated.stat()
+                    stored_stat = data.get("working_copy_stat") or {}
+                    fingerprint_matches = (
+                        int(stored_stat.get("size", -1)) == info.st_size
+                        and int(stored_stat.get("mtime_ns", -1)) == info.st_mtime_ns
+                        and int(stored_stat.get("ctime_ns", -1)) == info.st_ctime_ns
+                    )
+                    expected_sha = data.get("sha256")
+                    if (
+                        int(data.get("inode", -1)) == int(entry.inode or -1)
+                        and expected_sha
+                    ):
+                        if fingerprint_matches:
+                            return validated, data.get("relpath"), True
+                        import hashlib
+
+                        digest = hashlib.sha256()
+                        with open(validated, "rb") as handle:
+                            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                                digest.update(block)
+                        if digest.hexdigest() == expected_sha:
+                            return validated, data.get("relpath"), True
             except (OSError, ValueError):
                 pass
         # 3) Extract once.
@@ -465,7 +526,22 @@ class ShellbagService:
             relpath = str(destination.resolve())
         import json
 
-        marker.write_text(json.dumps({"relpath": relpath}), encoding="utf-8")
+        try:
+            dest_info = destination.resolve().stat()
+            marker_payload = {
+                "relpath": relpath,
+                "inode": entry.inode,
+                "source_size": entry.size,
+                "sha256": extraction.sha256,
+                "working_copy_stat": {
+                    "size": dest_info.st_size,
+                    "mtime_ns": dest_info.st_mtime_ns,
+                    "ctime_ns": dest_info.st_ctime_ns,
+                },
+            }
+        except OSError:
+            marker_payload = {"relpath": relpath}
+        marker.write_text(json.dumps(marker_payload), encoding="utf-8")
         return destination.resolve(), relpath, False
 
     def _validate(self, path: Path) -> Path | None:

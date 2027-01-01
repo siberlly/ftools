@@ -150,6 +150,8 @@ def packet_detail_frame(number: int, stamp: str | None, length: int,
                         captured: int, frame: bytes, link_type: int) -> dict:
     decoded = _decode(frame, link_type)
     payload = decoded["payload"]
+    from .pcap_smb2 import decode_smb2
+    application=decode_smb2(payload) if decoded['tcp'] is not None else None
     return {"number": number, "time": stamp, "length": length,
             "captured_length": captured, "link_type": link_type,
             "layers": decoded["layers"], "payload_length": len(payload),
@@ -158,18 +160,25 @@ def packet_detail_frame(number: int, stamp: str | None, length: int,
             "display_truncated": captured > DISPLAY_LIMIT,
             "capture_truncated": len(frame) < captured,
             "has_tcp_stream": decoded["tcp"] is not None,
-            "warning": decoded["warning"]}
+            "warning": decoded["warning"],"application":application}
 
 
-def follow_tcp_stream(path: Path, number: int) -> dict:
+def follow_tcp_stream(path: Path, number: int, *, first_packet: int = 1,
+                      last_packet: int | None = None, preview_mode: str = 'text',
+                      byte_offset: int = 0, byte_length: int = 4096, direction: str = 'both',
+                      target_frame=None,packet_source=None) -> dict:
+    if preview_mode not in ('text','hex','base64') or byte_offset<0 or not 1<=byte_length<=8192 or direction not in ('both','a_to_b','b_to_a'):
+        raise ValueError('Invalid stream preview mode, byte range or direction')
+    selected_direction=direction
     if number < 1:
         raise ValueError("packet number must be positive")
-    target = None
-    for ordinal, (_stamp, _length, _captured, frame, link_type) in enumerate(
-            iter_capture_packets(path, frame_limit=256), 1):
-        if ordinal == number:
-            target = _decode(frame, link_type)["tcp"]
-            break
+    target = _decode(*target_frame)['tcp'] if target_frame is not None else None
+    if target_frame is None:
+        for ordinal, (_stamp, _length, _captured, frame, link_type) in enumerate(
+                iter_capture_packets(path, frame_limit=256), 1):
+            if ordinal == number:
+                target = _decode(frame, link_type)["tcp"]
+                break
     if target is None:
         raise ValueError("selected packet is not TCP or has an unsupported header")
     a = (target["src"], target["sport"])
@@ -178,8 +187,12 @@ def follow_tcp_stream(path: Path, number: int) -> dict:
     totals = [0, 0]
     packets = [0, 0]
     clipped = False
-    for _ordinal, (_stamp, _length, captured, frame, link_type) in enumerate(
-            iter_capture_packets(path, frame_limit=FRAME_LIMIT), 1):
+    source=packet_source() if packet_source is not None else enumerate(iter_capture_packets(path,frame_limit=FRAME_LIMIT),1)
+    for _ordinal, (_stamp, _length, captured, frame, link_type) in source:
+        if _ordinal < first_packet:
+            continue
+        if last_packet is not None and _ordinal > last_packet:
+            break
         tcp = _decode(frame, link_type)["tcp"]
         if tcp is None:
             continue
@@ -194,6 +207,9 @@ def follow_tcp_stream(path: Path, number: int) -> dict:
         if not data:
             continue
         remaining = STREAM_LIMIT - totals[direction]
+        if len(segments[direction])>=8192:
+            clipped=True
+            continue
         if remaining <= 0:
             clipped = True
             continue
@@ -205,29 +221,58 @@ def follow_tcp_stream(path: Path, number: int) -> dict:
 
     directions = []
     for index, ((src, sport), (dst, dport)) in enumerate(((a, b), (b, a))):
+        direction_name='a_to_b' if index==0 else 'b_to_a'
+        if selected_direction!='both' and selected_direction!=direction_name:continue
         parts = segments[index]
         gaps = 0
         if parts:
-            base = parts[0][0]
+            anchor=parts[0][0]
+            base=(anchor+min(((seq-anchor+2**31)%2**32)-2**31 for seq,_ in parts))%2**32
             parts.sort(key=lambda part: (part[0] - base) & 0xFFFFFFFF)
         assembled = bytearray()
         expected = 0
+        ranges=[];missing=[]
         for seq, data in parts:
             offset = (seq - base) & 0xFFFFFFFF
             if offset > expected:
                 gaps += 1
+                missing.append({'start':expected,'end':offset})
                 assembled.extend(b"\n[missing TCP bytes]\n")
                 expected = offset
             overlap = expected - offset
             if overlap < len(data):
-                assembled.extend(data[overlap:])
-                expected += len(data) - overlap
+                captured=data[overlap:]
+                ranges.append((expected,captured))
+                assembled.extend(captured)
+                expected += len(captured)
         raw = bytes(assembled)
         first_line = raw.split(b"\n", 1)[0].strip(b"\r")[:200]
         http = first_line.startswith(b"HTTP/") or any(first_line.startswith(method + b" ") for method in
               (b"GET", b"POST", b"PUT", b"PATCH", b"DELETE", b"HEAD", b"OPTIONS", b"CONNECT", b"TRACE"))
-        directions.append({"label": f"{src}:{sport} → {dst}:{dport}",
-                           "packets": packets[index], "payload_bytes": len(raw),
-                           "text": raw.decode("utf-8", "replace"), "http": http, "gaps": gaps})
+        row={"label": f"{src}:{sport} → {dst}:{dport}", 'direction':direction_name,
+             "packets": packets[index], "payload_bytes":sum(len(data) for _,data in ranges),
+             "http": http, "gaps": gaps,'missing_ranges':missing[:32],'missing_ranges_truncated':len(missing)>32,'stream_span':expected,
+             'offset_basis':'Earliest captured payload sequence in this direction; not a complete application-file offset.'}
+        if preview_mode=='text':
+            row['text']=raw.decode('utf-8','replace')
+            row['text_gap_markers']=bool(missing)
+        else:
+            import base64
+            window_end=byte_offset+byte_length
+            row['ranges']=[]
+            for offset,data in ranges:
+                begin=max(offset,byte_offset);end=min(offset+len(data),window_end)
+                if begin>=end:continue
+                if len(row['ranges'])>=64:
+                    row['range_item_limited']=True
+                    row['next_offset']=begin
+                    break
+                selected=data[begin-offset:end-offset]
+                encoded=selected.hex() if preview_mode=='hex' else base64.b64encode(selected).decode('ascii')
+                row['ranges'].append({'offset':begin,'length':len(selected),'encoding':preview_mode,'data':encoded})
+            row.setdefault('next_offset',window_end if window_end<expected else None)
+            row['returned_bytes']=sum(chunk['length'] for chunk in row['ranges'])
+            row['byte_range']={'offset':byte_offset,'length':byte_length}
+        directions.append(row)
     return {"packet": number, "directions": directions, "truncated": clipped,
             "note": "TCP payloads are ordered by sequence per direction; missing bytes and capture limits may affect HTTP content."}

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
+import ipaddress
 import os
 import re
 import secrets
@@ -83,11 +86,24 @@ class CSRFProtection:
     token are signed with a server-side secret stored under ``var/``.
     """
 
-    def __init__(self, secret: bytes, allowed_origins: tuple[str, ...]) -> None:
+    VALID_MODES = ("full", "off", "origin_only", "token_only")
+
+    def __init__(
+        self,
+        secret: bytes,
+        allowed_origins: tuple[str, ...],
+        mode: str = "full",
+    ) -> None:
         if len(secret) < 32:
             raise ConfigurationError("CSRF secret must be at least 32 bytes")
         if not allowed_origins:
             raise ConfigurationError("at least one allowed origin is required")
+        normalized_mode = str(mode or "full").strip().lower()
+        if normalized_mode not in self.VALID_MODES:
+            raise ConfigurationError(
+                "csrf mode must be one of: full, off, origin_only, token_only"
+            )
+        self.mode = normalized_mode
         self._secret = secret
         self.allowed_origins = frozenset(
             _canonical_origin(origin, ConfigurationError)
@@ -144,7 +160,14 @@ class CSRFProtection:
                 )
 
     def validate(self, request: Request, token: str | None) -> CsrfSession:
-        self._check_origin(request)
+        if self.mode == "off":
+            # Explicit temporary bypass: no Origin/Referer or token validation.
+            return self.ensure_session(request)
+        if self.mode != "token_only":
+            self._check_origin(request)
+        if self.mode == "origin_only":
+            # Origin/Referer is still enforced, but cookie/token binding is skipped.
+            return self.ensure_session(request)
         session_id = self._verify_cookie(request.cookies.get(SESSION_COOKIE))
         if session_id is None:
             raise CsrfRejected("missing or invalid session cookie")
@@ -165,3 +188,131 @@ class CSRFProtection:
             cookie_value=self._cookie_value(session_id),
             token=self._token_value(session_id),
         )
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver", "testclient"}
+
+
+def is_loopback_host(value: str | None) -> bool:
+    host = (value or "").strip().strip("[]").lower()
+    if not host:
+        return False
+    if host in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class AuthRejected(DFIRError):
+    default_code = "authentication_required"
+
+
+class AuthProtection:
+    """Single-user authentication for optional LAN exposure.
+
+    ``none`` is only valid with a loopback bind.  ``basic`` validates HTTP
+    Basic credentials on every request.  ``proxy`` accepts a configured user
+    header only from explicitly configured proxy IPs/CIDRs and never trusts
+    generic Forwarded/X-Forwarded-* headers.
+    """
+
+    def __init__(self, settings) -> None:
+        self.settings = settings
+        self.mode = str(getattr(settings, "auth_mode", "none") or "none").lower()
+        if self.mode not in {"none", "basic", "proxy"}:
+            raise ConfigurationError(
+                "DFIR_AUTH_MODE must be one of: none, basic, proxy"
+            )
+        self.username = str(getattr(settings, "auth_username", "") or "")
+        self.password = str(getattr(settings, "auth_password", "") or "")
+        self.proxy_header = (
+            str(getattr(settings, "proxy_user_header", "X-Remote-User") or "")
+            .strip()
+            or "X-Remote-User"
+        )
+        self._proxy_entries = tuple(
+            str(item).strip()
+            for item in (getattr(settings, "trusted_proxy_ips", ()) or ())
+            if str(item).strip()
+        )
+        self._proxy_networks = []
+        for entry in self._proxy_entries:
+            try:
+                self._proxy_networks.append(ipaddress.ip_network(entry, strict=False))
+            except ValueError:
+                # Exact hostname tokens (for example "testclient") are allowed
+                # only as exact matches, never as wildcard/network matches.
+                if any(ch in entry for ch in "*?"):
+                    raise ConfigurationError(
+                        f"trusted proxy entry must not be a wildcard: {entry!r}"
+                    )
+        if self.mode == "basic":
+            if not self.username or not self.password:
+                raise ConfigurationError(
+                    "DFIR_AUTH_MODE=basic requires DFIR_AUTH_USER and DFIR_AUTH_PASSWORD"
+                )
+        elif self.mode == "proxy":
+            if not self._proxy_entries:
+                raise ConfigurationError(
+                    "DFIR_AUTH_MODE=proxy requires DFIR_TRUSTED_PROXY_IPS"
+                )
+        host = str(getattr(settings, "host", "127.0.0.1") or "127.0.0.1")
+        if self.mode == "none" and not is_loopback_host(host):
+            raise ConfigurationError(
+                "Refusing unauthenticated non-loopback bind: set "
+                "DFIR_AUTH_MODE=basic with DFIR_AUTH_USER/DFIR_AUTH_PASSWORD, "
+                "or DFIR_AUTH_MODE=proxy with DFIR_TRUSTED_PROXY_IPS"
+            )
+
+    @property
+    def enabled(self) -> bool:
+        return self.mode != "none"
+
+    @property
+    def challenge(self) -> str:
+        return 'Basic realm="DFIR Browser", charset="UTF-8"'
+
+    def _client_host(self, request: Request) -> str:
+        return (request.client.host if request.client else "") or ""
+
+    def _trusted_proxy(self, request: Request) -> bool:
+        host = self._client_host(request)
+        if host in self._proxy_entries:
+            return True
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return any(address in network for network in self._proxy_networks)
+
+    def check(self, request: Request) -> str | None:
+        if self.mode == "none":
+            return None
+        if self.mode == "basic":
+            header = request.headers.get("authorization", "")
+            scheme, separator, token = header.partition(" ")
+            if not separator or scheme.lower() != "basic" or not token:
+                raise AuthRejected("HTTP Basic authentication is required")
+            try:
+                decoded = base64.b64decode(token.strip(), validate=True).decode(
+                    "utf-8", "replace"
+                )
+            except (binascii.Error, ValueError):
+                raise AuthRejected("invalid HTTP Basic credentials")
+            username, sep, password = decoded.partition(":")
+            if not sep:
+                raise AuthRejected("invalid HTTP Basic credentials")
+            ok_user = hmac.compare_digest(username, self.username)
+            ok_pass = hmac.compare_digest(password, self.password)
+            if not (ok_user and ok_pass):
+                raise AuthRejected("invalid HTTP Basic credentials")
+            return username
+        # proxy mode
+        if not self._trusted_proxy(request):
+            raise AuthRejected("request did not come from a configured trusted proxy")
+        user = (request.headers.get(self.proxy_header) or "").strip()
+        if not user or len(user) > 128 or any(ord(ch) < 32 for ch in user):
+            raise AuthRejected("trusted proxy did not provide an authenticated user")
+        return user

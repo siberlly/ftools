@@ -2,14 +2,13 @@
   <div class="detail-head">
     <h2>ShellBags</h2>
     <span class="muted small-note">
-      Folder and device views recovered from Shell BagMRU registry keys
+      Các thư mục và thiết bị được khôi phục từ key registry Shell BagMRU
     </span>
   </div>
 
   <div class="alert info small-note">
-    ShellBags record which folders and devices were <strong>viewed in
-    Explorer</strong>. They are strong evidence of access to a location, but
-    they do <em>not</em> prove that a file was copied, opened or deleted.
+    ShellBags ghi lại các thư mục và thiết bị đã được <strong>viewed in
+    Explorer</strong>. Chúng là bằng chứng mạnh về việc truy cập một vị trí, nhưng không <em>không</em> chứng minh một tệp đã bị sao chép, mở hay xóa.
   </div>
 
   <div id="shellbags-status" class="registry-status-slot"
@@ -26,10 +25,10 @@
       <input type="hidden" name="rebuild" value="1">
       <button type="submit" class="tree-btn">Rebuild ShellBags</button>
     </form>
-    <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/shellbags/export?format=json">Export JSON</a>
-    <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/shellbags/export?format=csv">Export CSV</a>
+    <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/shellbags/export?format=json">Xuất JSON</a>
+    <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/shellbags/export?format=csv">Xuất CSV</a>
     <span class="muted small-note">
-      Export is bounded and never leaves the machine.
+      Xuất dữ liệu có giới hạn và không bao giờ rời khỏi máy.
     </span>
   </div>
 
@@ -50,7 +49,7 @@
           <div class="muted">{{ hive.node_count }} nodes · {{ hive.state }}</div>
         </li>
         {% else %}
-        <li class="muted">No UsrClass.dat or NTUSER.DAT indexed yet.</li>
+        <li class="muted">Chưa index UsrClass.dat hoặc NTUSER.DAT.</li>
         {% endfor %}
       </ul>
     </section>
@@ -59,27 +58,27 @@
       <form class="filter-bar shellbags-search" data-shellbags-search
             hx-get="/evidence/{{ record.evidence_id }}/shellbags/search"
             hx-target="#shellbags-results" hx-swap="innerHTML">
-        <label>Name or path
+        <label>Tên hoặc đường dẫn
           <input type="search" name="q" maxlength="256" placeholder="DCIM, USB, Downloads">
         </label>
-        <label>Kind
+        <label>Loại
           <select name="kind">
-            <option value="">Any</option>
+            <option value="">Bất kỳ</option>
             <option value="device">Device</option>
             <option value="folder">Folder</option>
-            <option value="file">File</option>
+            <option value="file">Tệp</option>
           </select>
         </label>
-        <label>User SID
+        <label>SID người dùng
           <input type="text" name="user_sid" maxlength="128">
         </label>
-        <label>From
+        <label>Từ
           <input type="datetime-local" name="time_from">
         </label>
-        <label>To
+        <label>Đến
           <input type="datetime-local" name="time_to">
         </label>
-        <button type="submit" class="tree-btn">Search</button>
+        <button type="submit" class="tree-btn">Tìm kiếm</button>
       </form>
 
       <div id="shellbags-tree"
@@ -94,7 +93,7 @@
     <aside id="shellbags-detail" class="shellbags-detail" aria-live="polite">
       <div class="tree-placeholder">
         <h3>Shellbag detail</h3>
-        <p class="muted small-note">Choose a folder or device to see its registry source.</p>
+        <p class="muted small-note">Chọn thư mục hoặc thiết bị để xem nguồn registry.</p>
       </div>
     </aside>
   </div>

@@ -6,17 +6,17 @@
     var done = function () {
       if (!button) return;
       var original = button.textContent;
-      button.textContent = "Copied";
+      button.textContent = "Đã sao chép";
       window.setTimeout(function () {
         button.textContent = original;
       }, 1200);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(value).then(done, function () {
-        window.prompt("Copy value", value);
+        window.prompt("Sao chép giá trị", value);
       });
     } else {
-      window.prompt("Copy value", value);
+      window.prompt("Sao chép giá trị", value);
     }
   }
 
@@ -34,7 +34,7 @@
     var existing = badges.querySelector(".badge.triaged");
     if (status !== "complete" && status !== "partial") {
       if (existing && status === "failed") {
-        existing.textContent = "triage failed";
+        existing.textContent = "phân tích tĩnh thất bại";
         existing.className = "badge triaged triage-failed";
       }
       return;

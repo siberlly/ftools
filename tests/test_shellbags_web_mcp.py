@@ -380,8 +380,8 @@ def test_web_tab_and_fragments(env):
     assert "mtp" in devices.text
     detail = client.get(f"/shellbags/nodes/{ids[3]}")
     assert detail.status_code == 200
-    assert "BagMRU last write" in detail.text
-    assert "Registry source" in detail.text
+    assert "Ghi cuối BagMRU" in detail.text
+    assert "Nguồn Registry" in detail.text
 
 
 def test_web_search_and_escape(env):

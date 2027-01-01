@@ -20,8 +20,18 @@ from mcp import ClientSession, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
 
 EXPECTED_TOOLS = {
+    'query_start',
+    'query_status',
+    'query_results',
+    'query_cancel',
+    'query_resume',
+    'pcap_packet_details',
+    'asset_assertion_add',
+    'asset_list',
+
     "evidence_register",
     "evidence_inspect",
+    "evidence_verify_integrity",
     "filesystem_list",
     "filesystem_stat",
     "filesystem_extract",
@@ -68,6 +78,8 @@ EXPECTED_TOOLS = {
     "query_timeline",
     "recycle_bin_metadata",
     "browser_credential_stores",
+    "browser_credentials_analysis",
+    "browser_credentials_reveal",
 
     "preview_sqlite_table",
 
@@ -95,6 +107,77 @@ EXPECTED_TOOLS = {
     "pcap_credentials",
     "pcap_parameters",
     "pcap_keywords",
+    "memory_register",
+    "memory_inspect",
+    "memory_list_plugins",
+    "memory_start_analysis",
+    "memory_job_status",
+    "memory_cancel_analysis",
+    "memory_query_results",
+    "memory_list_processes",
+    "memory_process_tree",
+    "memory_process_details",
+    "memory_network_connections",
+    "memory_list_findings",
+    "server_info",
+    "case_list",
+    "case_create",
+    "case_inspect",
+    "case_open",
+    "case_update",
+    "case_archive",
+    "case_delete",
+    "case_file_list",
+    "case_file_info",
+    "case_file_register",
+    "case_file_preview",
+    "case_file_delete",
+    "evidence_list",
+    "evidence_overview",
+    "investigation_readiness",
+    "system_profile",
+    "user_activity_summary",
+    "memory_triage_summary",
+    "network_activity_summary",
+    "filesystem_activity_summary",
+    "investigation_findings",
+    "search_all_artifacts",
+    "job_list",
+    "job_status",
+    "job_cancel",
+    "job_retry",
+    "workflow_list",
+    "workflow_describe",
+    "analysis_plan",
+    "analysis_start",
+    "correlate_file",
+    "correlate_process",
+    "correlate_network",
+    "correlate_user",
+    "correlate_hash",
+    "get_related_artifacts",
+    "get_entity_relationships",
+    "investigation_timeline",
+    "investigation_session_start",
+    "investigation_session_list",
+    "investigation_session_status",
+    "investigation_session_finish",
+    "investigation_session_cancel",
+    "investigation_session_pause",
+    "investigation_session_resume",
+    "investigation_session_activate",
+    "investigation_pending_requests",
+    "investigation_request_respond",
+    "workspace_current_state",
+    "workspace_show_artifact",
+    "workspace_show_table",
+    "workspace_show_timeline",
+    "workspace_show_graph",
+    "workspace_show_chart",
+    "workspace_show_file",
+    "workspace_highlight_finding",
+    "workspace_publish_update",
+    "workspace_publish_report",
 }
 
 
@@ -272,11 +355,77 @@ async def run(args: argparse.Namespace) -> int:
                 tool_map["filesystem_index_start"].annotations.idempotentHint
                 is True
             )
+            assert tool_map["case_delete"].annotations.destructiveHint is True
+            assert tool_map["case_file_delete"].annotations.destructiveHint is True
             print("[tools] annotations verified")
+
+            resource_uris = {
+                str(resource.uri)
+                for resource in (await session.list_resources()).resources
+            }
+            assert resource_uris == {
+                "dfir://server/capabilities",
+                "dfir://tools/catalog",
+                "dfir://evidence/catalog",
+                "dfir://cases/overview",
+                "dfir://investigation/status",
+                "dfir://workflows/documentation",
+            }
+            template_uris = {
+                template.uriTemplate
+                for template in (await session.list_resource_templates()).resourceTemplates
+            }
+            assert template_uris == {
+                "dfir://workflows/{name}",
+                "dfir://cases/{case_id}/overview",
+            }
+            prompt_names = {
+                prompt.name for prompt in (await session.list_prompts()).prompts
+            }
+            assert prompt_names == {
+                "disk_triage_workflow",
+                "memory_investigation_workflow",
+                "network_investigation_workflow",
+                "malware_analysis_workflow",
+                "incident_timeline_workflow",
+            }
+            catalog_resource = await session.read_resource("dfir://tools/catalog")
+            catalog_payload = json.loads(catalog_resource.contents[0].text)
+            assert catalog_payload["count"] == len(EXPECTED_TOOLS)
+            workflows_resource = await session.read_resource(
+                "dfir://workflows/documentation"
+            )
+            workflows_payload = json.loads(workflows_resource.contents[0].text)
+            assert set(workflows_payload["workflows"]) == {
+                "disk_triage",
+                "memory_investigation",
+                "network_investigation",
+                "malware_investigation",
+                "incident_reconstruction",
+            }
+            prompt_result = await session.get_prompt("disk_triage_workflow")
+            assert len(prompt_result.messages[0].content.text) > 100
+            print(
+                f"[resources] {len(resource_uris)} resources, "
+                f"{len(template_uris)} templates, {len(prompt_names)} prompts verified"
+            )
+
+            inspected = await session.call_tool("case_inspect", {"case_id": args.case})
+            if inspected.isError:
+                error = error_payload(inspected).get("error", {})
+                if error.get("code") != "case_not_found":
+                    raise RuntimeError(error_text(inspected))
+                case = payload(await session.call_tool(
+                    "case_create", {"case_id": args.case, "name": "MCP smoke test"}
+                ))["data"]
+            else:
+                case = payload(inspected)["data"]["case"]
+            if case["status"] != "active":
+                raise RuntimeError(f"Smoke case {args.case!r} is archived; select or restore an active case")
 
             registered = payload(
                 await session.call_tool(
-                    "evidence_register", {"path": str(evidence)}
+                    "evidence_register", {"path": str(evidence), "case_id": args.case}
                 )
             )
             evidence_id = registered["evidence_id"]
@@ -982,7 +1131,7 @@ async def run(args: argparse.Namespace) -> int:
             outside.write_bytes(b"not an image")
             try:
                 bad_path = await session.call_tool(
-                    "evidence_register", {"path": str(outside)}
+                    "evidence_register", {"path": str(outside), "case_id": args.case}
                 )
                 assert bad_path.isError is True
                 assert error_payload(bad_path)["error"]["code"] == "policy_error"

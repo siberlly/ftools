@@ -230,7 +230,7 @@ def packet_page(
             predicate = compile_filter(query)
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
-    prefix = 2048 if predicate is not None else 256
+    prefix = 65536 if predicate is not None and "tcp.payload" in query.lower() else 2048 if predicate is not None else 256
     rows = []
     scanned = 0
     ordinal = 0

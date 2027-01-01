@@ -19,7 +19,7 @@
       var tr = document.createElement("tr");
       var cell = document.createElement("td");
       cell.colSpan = 2;
-      cell.textContent = "No data";
+      cell.textContent = "Không có dữ liệu";
       tr.appendChild(cell);
       body.appendChild(tr);
     }
@@ -40,7 +40,7 @@
   function fetchJson(url) {
     return fetch(url, { credentials: "same-origin" }).then(function (response) {
       return response.json().then(function (data) {
-        if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Request failed");
+        if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Yêu cầu thất bại");
         return data;
       });
     });
@@ -74,7 +74,7 @@
       var row = document.createElement("tr");
       var cell = document.createElement("td");
       cell.colSpan = 8;
-      cell.textContent = query ? "No files match this search." : "No HTTP response files found.";
+      cell.textContent = query ? "Không có tệp khớp tìm kiếm." : "Không tìm thấy tệp phản hồi HTTP.";
       row.appendChild(cell);
       body.appendChild(row);
     }
@@ -86,7 +86,7 @@
     var content = panel.querySelector("[data-http-file-content]");
     var meta = panel.querySelector("[data-http-file-meta]");
     detail.hidden = false;
-    content.textContent = "Loading preview…";
+    content.textContent = "Đang tải xem trước…";
     meta.textContent = "";
     panel.setAttribute("data-current-http-file", String(id));
     panel.querySelectorAll("[data-http-file-id]").forEach(function (row) {
@@ -97,7 +97,7 @@
       panel.querySelector("[data-http-file-title]").textContent = file.name;
       panel.querySelector("[data-http-file-download]").href = base + "/" + id + "?mode=download";
       meta.textContent = file.media_type + " · " + Number(file.size).toLocaleString() +
-        " bytes · HTTP " + file.status + " · " + (file.complete ? "complete" : "incomplete") +
+        " byte · HTTP " + file.status + " · " + (file.complete ? "complete" : "incomplete") +
         (file.content_encoding ? " · " + file.content_encoding + (file.decoded ? " decoded" : " encoded") : "") +
         (file.session_id != null ? " · session " + file.session_id : "") +
         (file.session_first_packet != null ? " (from packet " + file.session_first_packet + ")" : "") +
@@ -112,16 +112,16 @@
       } else if (file.preview_kind === "text") {
         var pre = document.createElement("pre");
         pre.className = "packet-data http-file-text";
-        pre.textContent = file.preview_text || "(Empty text file)";
+        pre.textContent = file.preview_text || "(Tệp văn bản rỗng)";
         content.appendChild(pre);
         if (file.preview_truncated) {
           var note = document.createElement("p");
           note.className = "muted small-note";
-          note.textContent = "Preview shows the first 128 KiB. Download for the captured bytes.";
+          note.textContent = "Xem trước hiển thị 128 KiB đầu. Tải xuống để lấy byte gốc của capture.";
           content.appendChild(note);
         }
       } else {
-        content.textContent = "Binary file. Use Download file to inspect its captured bytes.";
+        content.textContent = "Tệp nhị phân. Dùng nút Tải xuống để xem byte gốc của capture.";
       }
     }).catch(function (error) {
       if (panel.getAttribute("data-current-http-file") === String(id)) content.textContent = error.message;
@@ -135,7 +135,7 @@
     button.__busy = true;
     button.disabled = true;
     status.classList.remove("error");
-    status.textContent = "Exporting reconstructed files…";
+    status.textContent = "Đang xuất các tệp đã dựng lại…";
     var form = new URLSearchParams();
     form.set("csrf_token", panel.getAttribute("data-csrf-token") || "");
     fetch(panel.getAttribute("data-http-export-url"), {
@@ -146,14 +146,14 @@
     }).then(function (response) {
       return response.json().then(function (data) {
         if (!response.ok || !data.ok) {
-          throw new Error(typeof data.error === "string" ? data.error : "Export failed");
+          throw new Error(typeof data.error === "string" ? data.error : "Xuất thất bại");
         }
         status.textContent = "Exported " + data.exported + " file(s) to " + data.directory +
-          (data.limited ? " (scan reached its safety limit; some files may be omitted)." : ".");
+          (data.limited ? " (đã chạm giới hạn an toàn; một số tệp có thể bị bỏ qua)." : ".");
       });
     }).catch(function (error) {
       status.classList.add("error");
-      status.textContent = "Export failed: " + error.message;
+      status.textContent = "Xuất thất bại: " + error.message;
     }).then(function () {
       button.__busy = false;
       button.disabled = false;
@@ -172,11 +172,11 @@
       renderHttpFiles(panel);
       var exportButton = panel.querySelector("[data-http-export]");
       if (exportButton) exportButton.disabled = !data.files.length;
-      status.textContent = data.files.length + " file(s) found across " + data.scanned_flows +
-        " TCP flow(s)." + (data.limited ? " Scan reached its safety limit; some files may be omitted." : "");
+      status.textContent = data.files.length + " tệp được tìm thấy trong " + data.scanned_flows +
+        " TCP flow(s)." + (data.limited ? " Đã chạm giới hạn an toàn; một số tệp có thể bị bỏ qua." : "");
     }).catch(function (error) {
       panel.__httpFilesLoading = false;
-      status.textContent = "File scan failed: " + error.message + ". Select Files to retry.";
+      status.textContent = "Quét tệp thất bại: " + error.message + ". Chọn Tệp để thử lại.";
     });
   }
 
@@ -199,7 +199,7 @@
       var empty = document.createElement("tr");
       var cell = document.createElement("td");
       cell.colSpan = 8;
-      cell.textContent = "No records found.";
+      cell.textContent = "Không có bản ghi.";
       empty.appendChild(cell);
       body.appendChild(empty);
     }
@@ -265,11 +265,11 @@
     fetchJson(url.toString()).then(function (data) {
       root.__inventoryLoading = false;
       renderInventory(root, kind, data);
-      status.textContent = Number(data.total).toLocaleString() + " record(s)" +
+      status.textContent = Number(data.total).toLocaleString() + " bản ghi" +
         (data.truncated ? " · inventory was limited and may be incomplete." : "");
     }).catch(function (error) {
       root.__inventoryLoading = false;
-      status.textContent = "Inventory failed: " + error.message;
+      status.textContent = "Tải kiểm kê thất bại: " + error.message;
     });
   }
 
@@ -355,7 +355,7 @@
           var button = document.createElement("button");
           button.type = "button";
           button.className = "tree-btn";
-          button.textContent = "Reveal";
+          button.textContent = "Hiển thị";
           button.setAttribute("data-reveal-credential", String(item.ordinal));
           action.appendChild(button);
         }
@@ -382,7 +382,7 @@
       });
     }
     if (!items.length) {
-      emptyRow(body, 8, (data && data.note) || "No records found in this section.");
+      emptyRow(body, 8, (data && data.note) || "Không có bản ghi trong mục này.");
     }
     return items;
   }
@@ -391,9 +391,9 @@
     var status = panel.querySelector('[data-artifact-status="' + kind + '"]');
     if (!status) return;
     var total = data && data.total != null ? Number(data.total) : 0;
-    var label = total.toLocaleString() + " record(s)";
+    var label = total.toLocaleString() + " bản ghi";
     if (data && data.truncated) label += " · results are bounded and may be incomplete.";
-    if (!total) label = (data && data.note) || "No records found. This section is empty.";
+    if (!total) label = (data && data.note) || "Không có bản ghi. Mục này trống.";
     status.textContent = label;
   }
 
@@ -411,7 +411,7 @@
       artifactStatus(panel, kind, data);
       if (kind === "messages") renderUnsupported(panel, data);
     }).catch(function (error) {
-      if (status) status.textContent = "Scan failed: " + error.message;
+      if (status) status.textContent = "Quét thất bại: " + error.message;
     });
   }
 
@@ -437,23 +437,23 @@
       "Sender: " + (item.sender || "—") +
       (item.recipients && item.recipients.length ? " · Recipients: " + item.recipients.join(", ") : "") +
       " · " + (item.complete ? "complete" : "incomplete") +
-      (item.body_truncated ? " · body preview truncated" : "") +
+      (item.body_truncated ? " · xem trước nội dung bị cắt" : "") +
       (item.packet != null ? " · from packet " + item.packet : "");
     panel.querySelector("[data-artifact-detail-body]").textContent =
-      item.body_preview || "(No captured body)";
+      item.body_preview || "(Không có nội dung capture)";
   }
 
   function revealCredential(panel, ordinal, button) {
     var base = artifactBase(panel);
     button.disabled = true;
     button.textContent = "…";
-    fetchJson(base + "/credentials/" + ordinal).then(function (data) {
+    fetchJson(base + "/credentials/" + ordinal + "?confirm=1").then(function (data) {
       var row = button.closest("tr");
       var cellNode = row.querySelector("td:nth-child(5)");
       if (cellNode) cellNode.textContent = data.secret == null ? "(none)" : data.secret;
-      button.textContent = "Revealed";
+      button.textContent = "Đã hiển thị";
     }).catch(function (error) {
-      button.textContent = "Reveal";
+      button.textContent = "Hiển thị";
       button.disabled = false;
       button.title = error.message;
     });
@@ -468,13 +468,13 @@
     var url = new URL(base + "/keywords", window.location.origin);
     url.searchParams.set("query", text);
     url.searchParams.set("page_size", "200");
-    if (status) status.textContent = "Searching captured artifacts…";
+    if (status) status.textContent = "Đang tìm artifact trong capture…";
     fetchJson(url.toString()).then(function (data) {
       renderArtifactRows(panel, "keywords", data);
       if (status) status.textContent = Number(data.total).toLocaleString() +
         " match(es) for \"" + text + "\".";
     }).catch(function (error) {
-      if (status) status.textContent = "Search failed: " + error.message;
+      if (status) status.textContent = "Tìm kiếm thất bại: " + error.message;
     });
   }
 
@@ -513,8 +513,8 @@
       tab.addEventListener("click", function () { activate(tab, false); });
       tab.addEventListener("keydown", function (event) {
         var target = index;
-        if (event.key === "ArrowRight") target = (index + 1) % tabs.length;
-        else if (event.key === "ArrowLeft") target = (index + tabs.length - 1) % tabs.length;
+        if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = (index + tabs.length - 1) % tabs.length;
         else if (event.key === "Home") target = 0;
         else if (event.key === "End") target = tabs.length - 1;
         else return;
@@ -528,13 +528,13 @@
     var base = inspector.getAttribute("data-packets-url");
     var status = inspector.querySelector("[data-packet-status]");
     var follow = inspector.querySelector("[data-follow-stream]");
-    inspector.querySelector("[data-packet-title]").textContent = "Packet #" + number;
+    inspector.querySelector("[data-packet-title]").textContent = "Gói tin #" + number;
     inspector.querySelector("[data-packet-layers]").textContent = "";
     inspector.querySelector("[data-packet-payload]").textContent = "";
     inspector.querySelector("[data-packet-hex]").textContent = "";
     inspector.querySelector("[data-stream-view]").hidden = true;
     follow.hidden = true;
-    status.textContent = "Loading packet…";
+    status.textContent = "Đang tải gói tin…";
     fetchJson(base + "/" + number).then(function (data) {
       if (inspector.getAttribute("data-current-packet") !== String(number)) return;
       var layers = inspector.querySelector("[data-packet-layers]");
@@ -556,7 +556,7 @@
         section.append(title, list);
         layers.appendChild(section);
       });
-      inspector.querySelector("[data-packet-payload]").textContent = data.payload_text || "(No payload)";
+      inspector.querySelector("[data-packet-payload]").textContent = data.payload_text || "(Không có payload)";
       inspector.querySelector("[data-packet-hex]").textContent = data.hex_dump || "(Empty frame)";
       status.textContent = (data.time || "Time unavailable") + " · " + data.length + " bytes" +
         (data.display_truncated ? " · showing first 4 KiB" : "") +
@@ -585,11 +585,11 @@
           title.textContent = direction.label + (direction.http ? " · HTTP" : "");
           var meta = document.createElement("p");
           meta.className = "muted small-note";
-          meta.textContent = direction.packets + " packets · " + direction.payload_bytes +
-            " payload bytes" + (direction.gaps ? " · " + direction.gaps + " gap(s)" : "");
+          meta.textContent = direction.packets + " gói tin · " + direction.payload_bytes +
+            " byte payload" + (direction.gaps ? " · " + direction.gaps + " gap(s)" : "");
           var content = document.createElement("pre");
           content.className = "packet-data";
-          content.textContent = direction.text || "(No payload in this direction)";
+          content.textContent = direction.text || "(Không có payload theo chiều này)";
           section.append(title, meta, content);
           directions.appendChild(section);
         });
@@ -704,7 +704,7 @@
     fetch(root.getAttribute("data-pcap-analysis-url"), { credentials: "same-origin" })
       .then(function (response) {
         return response.json().then(function (data) {
-          if (!response.ok) throw new Error(data.error || "Analysis failed");
+          if (!response.ok) throw new Error(data.error || "Phân tích thất bại");
           return data;
         });
       })
@@ -724,9 +724,9 @@
         status.textContent = "Full capture analyzed: " + Number(data.packets).toLocaleString() + " packets.";
       })
       .catch(function (error) {
-        status.textContent = "Analysis failed: " + error.message;
+        status.textContent = "Phân tích thất bại: " + error.message;
         status.classList.add("error");
-        showSummaryError(root, "Analysis failed: " + error.message);
+        showSummaryError(root, "Phân tích thất bại: " + error.message);
       });
   });
 })();

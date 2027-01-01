@@ -13,9 +13,11 @@ file size/mtime/ctime identity. Nothing here modifies the capture.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import ipaddress
 import json
+import os
 import sqlite3
 import threading
 from collections import Counter
@@ -24,20 +26,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import pcap
-from .pcap_artifacts import build_artifacts
+from .pcap_artifacts import ARTIFACT_VERSION, build_artifacts
 from .pcap_detail import FRAME_LIMIT, follow_tcp_stream, packet_detail_frame
 from .pcap_http import export_http_objects, extract_http_objects, object_metadata
-from .pcap_inventory import build_inventory
+from .pcap_inventory import INVENTORY_VERSION, build_inventory
 
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 100
 MAX_QUERY_LENGTH = 256
+CAPTURE_INDEX_VERSION = 1
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS captures (
     path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
     ctime_ns INTEGER NOT NULL, sha256 TEXT NOT NULL, summary TEXT NOT NULL,
-    http_metadata TEXT
+    http_metadata TEXT, format_version INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS packets (
     path TEXT NOT NULL, number INTEGER NOT NULL, offset INTEGER NOT NULL,
@@ -156,15 +159,33 @@ CREATE TABLE IF NOT EXISTS artifact_unsupported (
 class PcapService:
     def __init__(self, database: Path):
         self.database = Path(database)
-        self.database.parent.mkdir(parents=True, exist_ok=True)
+        self.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.lock_dir = self.database.parent / "pcap_locks"
+        self.lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
+        self._key_locks: dict[str, threading.RLock] = {}
         with self._connect() as db:
             db.executescript(_SCHEMA)
+            self._migrate_schema(db)
+
+    @staticmethod
+    def _migrate_schema(db: sqlite3.Connection) -> None:
+        columns = {
+            str(row[1]) for row in db.execute("PRAGMA table_info(captures)")
+        }
+        if "format_version" not in columns:
+            db.execute(
+                "ALTER TABLE captures ADD COLUMN format_version INTEGER NOT NULL DEFAULT 0"
+            )
 
     @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=30)
         try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute("PRAGMA foreign_keys=ON")
             with db:
                 yield db
         finally:
@@ -176,6 +197,54 @@ class PcapService:
         stat = path.stat()
         return str(path), (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
+    def _key_lock(self, key: str) -> threading.RLock:
+        with self._lock:
+            lock = self._key_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._key_locks[key] = lock
+            return lock
+
+    @contextmanager
+    def _locked_source(self, key: str):
+        """Serialize one capture across threads and processes.
+
+        ``flock`` is released automatically when a process exits, so a crash
+        cannot leave a permanent lock behind.  The lock file lives under the
+        derived index directory, never beside the evidence.
+        """
+        lock_path = self.lock_dir / (
+            hashlib.sha256(key.encode("utf-8")).hexdigest() + ".lock"
+        )
+        with self._key_lock(key):
+            descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                os.chmod(lock_path, 0o600)
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                yield
+            finally:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                finally:
+                    os.close(descriptor)
+
+    @staticmethod
+    def _row_matches(
+        row, identity: tuple[int, int, int], version: int
+    ) -> bool:
+        # Keep the comparison explicit.  sqlite3.Row is never equal to a
+        # tuple, so a future row_factory change must not silently break cache
+        # hits (verified regression: Row == tuple is False).
+        if row is None:
+            return False
+        values = tuple(row)
+        if len(values) < 4:
+            return False
+        return (
+            (int(values[0]), int(values[1]), int(values[2])) == tuple(identity)
+            and int(values[3]) == int(version)
+        )
+
     def _digest(self, path: Path) -> str:
         digest = hashlib.sha256()
         with path.open("rb") as handle:
@@ -186,11 +255,13 @@ class PcapService:
     # ------------------------------------------------------------------ packets
     def _ensure(self, path: Path) -> str:
         key, identity = self._identity(path)
-        with self._lock, self._connect() as db:
+        with self._locked_source(key), self._connect() as db:
             old = db.execute(
-                "SELECT size, mtime_ns, ctime_ns FROM captures WHERE path=?", (key,)
+                "SELECT size, mtime_ns, ctime_ns, format_version "
+                "FROM captures WHERE path=?",
+                (key,),
             ).fetchone()
-            if old == identity:
+            if self._row_matches(old, identity, CAPTURE_INDEX_VERSION):
                 return key
             digest = self._digest(path)
             rows = []
@@ -251,19 +322,27 @@ class PcapService:
             if (current.st_size, current.st_mtime_ns, current.st_ctime_ns) != identity:
                 raise ValueError("capture changed while it was being indexed")
             db.executemany("INSERT INTO packets VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-            db.execute("REPLACE INTO captures VALUES (?,?,?,?,?,?,NULL)",
-                       (key, *identity, digest, json.dumps(result)))
+            db.execute(
+                "INSERT OR REPLACE INTO captures "
+                "(path, size, mtime_ns, ctime_ns, sha256, summary, "
+                "http_metadata, format_version) "
+                "VALUES (?,?,?,?,?,?,NULL,?)",
+                (key, *identity, digest, json.dumps(result), CAPTURE_INDEX_VERSION),
+            )
             return key
 
     def summary(self, path: Path) -> dict:
         key = self._ensure(path)
         with self._connect() as db:
-            return json.loads(db.execute(
+            summary=json.loads(db.execute(
                 "SELECT summary FROM captures WHERE path=?", (key,)
             ).fetchone()[0])
+            summary["omitted_groups_note"]="Number of packet contributions omitted after bounded distinct-address/flow counters filled; not a count of sessions."
+            summary["flows_note"]="Summary flows are directional endpoint counters. Use pcap_flows for bidirectional sessions with per-direction packet totals."
+            return summary
 
     def packet_page(self, path: Path, *, cursor=0, limit=100, protocol="",
-                    address="", port=None, query="") -> dict:
+                    address="", port=None, query="",_predicate=None) -> dict:
         if cursor < 0 or limit < 1 or limit > 500:
             raise ValueError("invalid packet cursor or page size")
         if protocol and protocol.upper() not in {"TCP", "UDP", "ICMP", "ICMPV6"}:
@@ -273,31 +352,56 @@ class PcapService:
         if port is not None and not 0 <= port <= 65535:
             raise ValueError("invalid port filter")
         key = self._ensure(path)
+        predicate = _predicate
         if query.strip():
-            return pcap.packet_page(path, cursor=cursor, limit=limit, protocol=protocol,
-                                    address=address, port=port, query=query)
+            if len(query) > 512:
+                raise ValueError("display filter is too long")
+            from .pcap_filter import compile_filter
+            if predicate is None:predicate = compile_filter(query)
         with self._connect() as db:
+            clauses=['path=?','number>?'];values=[key,cursor]
+            if protocol:clauses.append('UPPER(protocol)=?');values.append(protocol.upper())
+            if address:clauses.append('(src=? OR dst=?)');values.extend([address,address])
+            if port is not None:clauses.append('(sport=? OR dport=?)');values.extend([port,port])
+            for sql,params in getattr(predicate,'index_constraints',[]):
+                clauses.append(sql);values.extend(params)
+            where=' AND '.join(clauses)
             candidates = db.execute(
-                "SELECT number, src, dst, sport, dport, protocol, row_json FROM packets "
-                "WHERE path=? AND number>? ORDER BY number LIMIT 10000", (key, cursor)
+                "SELECT number, src, dst, sport, dport, protocol, row_json,offset,captured,link_type FROM packets "
+                f"WHERE {where} ORDER BY number LIMIT 10000", values
             ).fetchall()
+            total_packets = db.execute("SELECT MAX(number) FROM packets WHERE path=?", (key,)).fetchone()[0] or 0
             matches = []
             scanned = 0
-            for number, src, dst, sport, dport, proto, raw in candidates:
-                scanned += 1
-                if ((not protocol or proto.upper() == protocol.upper())
-                        and (not address or address in (src, dst))
-                        and (port is None or port in (sport, dport))):
-                    matches.append(json.loads(raw))
+            frames_read = bytes_read = 0
+            with Path(key).open('rb') as capture:
+                for number, src, dst, sport, dport, proto, raw, offset, captured, link_type in candidates:
+                    scanned += 1
+                    if ((protocol and proto.upper() != protocol.upper())
+                            or (address and address not in (src, dst))
+                            or (port is not None and port not in (sport, dport))):
+                        continue
+                    row = json.loads(raw)
+                    if predicate is not None:
+                        prefix = 65536 if 'tcp.payload' in query.lower() else 2048
+                        capture.seek(offset)
+                        frame = capture.read(min(captured, prefix))
+                        if len(frame) != min(captured, prefix):
+                            raise ValueError('capture changed after indexing')
+                        frames_read += 1
+                        bytes_read += len(frame)
+                        if not predicate(frame, link_type, number, row['length'], captured):
+                            continue
+                    matches.append(row)
                     if len(matches) >= limit:
                         break
             next_cursor = candidates[scanned - 1][0] if scanned else cursor
-            has_more = db.execute(
-                "SELECT 1 FROM packets WHERE path=? AND number>? LIMIT 1",
-                (key, next_cursor),
-            ).fetchone() is not None
+            more_values=list(values);more_values[1]=next_cursor
+            has_more = db.execute(f"SELECT 1 FROM packets WHERE {where} LIMIT 1",more_values).fetchone() is not None
         return {"rows": matches, "next_cursor": next_cursor,
-                "has_more": has_more, "scanned": scanned}
+                "has_more": has_more, "scanned": scanned,
+                "execution":"indexed_offsets", "frames_read":frames_read,"bytes_read":bytes_read,
+                "total_packets":total_packets,'index_constraints':len(clauses)-2}
 
     def packet_detail(self, path: Path, number: int) -> dict:
         if number < 1:
@@ -321,9 +425,82 @@ class PcapService:
         return packet_detail_frame(number, stamp, row["length"], captured,
                                    frame, link_type)
 
-    def follow_stream(self, path: Path, number: int) -> dict:
+    def packet_details(self,path,numbers,*,include_payload=False):
+        if not 1<=len(numbers)<=20 or len(set(numbers))!=len(numbers) or any(type(n) is not int or n<1 for n in numbers):
+            raise ValueError('Provide 1–20 distinct positive packet numbers')
+        key=self._ensure(path)
+        with self._connect() as db:
+            records={r[0]:r[1:] for r in db.execute('SELECT number,offset,captured,link_type,row_json FROM packets WHERE path=? AND number IN ('+','.join('?' for _ in numbers)+')',[key,*numbers])}
+        items=[]
+        with Path(key).open('rb') as capture:
+            for number in numbers:
+                if number not in records:
+                    items.append({'number':number,'error':{'code':'packet_not_found'}});continue
+                offset,captured,link_type,raw=records[number];row=json.loads(raw)
+                capture.seek(offset);frame=capture.read(min(captured,FRAME_LIMIT))
+                if len(frame)!=min(captured,FRAME_LIMIT):raise ValueError('Capture changed after indexing')
+                detail=packet_detail_frame(number,row.get('time'),row['length'],captured,frame,link_type)
+                if not include_payload:
+                    detail.pop('payload_text',None);detail.pop('hex_dump',None)
+                items.append(detail)
+        return {'items':items,'returned':len(items),'include_payload':include_payload,'execution':'indexed_offsets_single_handle'}
+
+    def follow_stream(self, path: Path, number: int | None = None, *, session_id: int | None = None,
+                      preview_mode='text',byte_offset=0,byte_length=4096,direction='both') -> dict:
+        if (number is None) == (session_id is None):
+            raise ValueError("Provide exactly one packet number (number) OR session_id from pcap_flows")
+        key = self._ensure_inventory(path)
+        if number is not None:
+            self._ensure(path)
+        with self._connect() as db:
+            if session_id is not None:
+                if session_id < 1:
+                    raise ValueError("session_id must be positive")
+                row = db.execute("SELECT session_id, protocol, first_packet, last_packet FROM sessions WHERE path=? AND session_id=?", (key, session_id)).fetchone()
+            else:
+                if number < 1:
+                    raise ValueError("packet number must be positive")
+                packet = db.execute("SELECT src,dst,sport,dport,protocol FROM packets WHERE path=? AND number=?", (key, number)).fetchone()
+                if packet is None:
+                    raise ValueError(f"packet {number} does not exist")
+                src,dst,sport,dport,protocol = packet
+                if protocol != "TCP":
+                    raise ValueError("selected packet is not TCP")
+                row = db.execute("SELECT session_id,protocol,first_packet,last_packet FROM sessions WHERE path=? AND protocol='TCP' AND first_packet<=? AND last_packet>=? AND ((a_ip=? AND a_port=? AND b_ip=? AND b_port=?) OR (b_ip=? AND b_port=? AND a_ip=? AND a_port=?)) ORDER BY first_packet DESC LIMIT 1", (key,number,number,src,sport,dst,dport,src,sport,dst,dport)).fetchone()
+        if row is None:
+            raise ValueError("TCP session not found in the bounded inventory; select a session_id returned by pcap_flows")
+        identifier,protocol,first,last = row
+        if protocol != "TCP":
+            raise ValueError("selected session is not TCP")
         self._ensure(path)
-        return follow_tcp_stream(path, number)
+        selected=number if number is not None else first
+        identity=self._identity(path)
+        with self._connect() as db:
+            target=db.execute('SELECT offset,captured,link_type,src,dst,sport,dport FROM packets WHERE path=? AND number=?',(key,selected)).fetchone()
+        if target is None:raise ValueError('Selected packet missing from index')
+        offset,captured,link_type,src,dst,sport,dport=target
+        with Path(key).open('rb') as capture:
+            capture.seek(offset);frame=capture.read(min(captured,256))
+        scope={'max_read_bytes':32*1024*1024,'bytes_read':0,'limited':False}
+        def packets():
+            with self._connect() as db,Path(key).open('rb') as capture:
+                for ordinal,offset,captured,link in db.execute('SELECT number,offset,captured,link_type FROM packets WHERE path=? AND number>=? AND number<=? AND protocol=\'TCP\' AND ((src=? AND sport=? AND dst=? AND dport=?) OR (dst=? AND dport=? AND src=? AND sport=?)) ORDER BY number',
+                        (key,first,last,src,sport,dst,dport,src,sport,dst,dport)):
+                    size=min(captured,FRAME_LIMIT)
+                    if scope['bytes_read']+size>scope['max_read_bytes']:
+                        scope['limited']=True;break
+                    capture.seek(offset);raw=capture.read(size)
+                    if len(raw)!=size:raise ValueError('Capture changed after indexing')
+                    scope['bytes_read']+=len(raw)
+                    yield ordinal,(None,captured,captured,raw,link)
+        result = follow_tcp_stream(path, selected, first_packet=first,last_packet=last,
+            preview_mode=preview_mode,byte_offset=byte_offset,byte_length=byte_length,direction=direction,
+            target_frame=(frame,link_type),packet_source=packets)
+        if self._identity(path)!=identity:raise ValueError('Capture changed while reading stream')
+        result['truncated']=result['truncated'] or scope['limited']
+        result['stream_read_limits']=scope
+        return {**result,"session_id":identifier,"first_packet":first,"last_packet":last,
+                "scope":"One indexed TCP session generation; reused endpoint tuples are excluded. Payload is not decrypted."}
 
     def http_objects(self, path: Path) -> dict:
         key = self._ensure(path)
@@ -335,14 +512,17 @@ class PcapService:
 
     def http_metadata(self, path: Path) -> dict:
         key = self._ensure(path)
-        with self._lock, self._connect() as db:
+        with self._key_lock(key), self._connect() as db:
             cached = db.execute(
                 "SELECT http_metadata FROM captures WHERE path=?", (key,)
             ).fetchone()[0]
             if cached is not None:
-                return json.loads(cached)
+                metadata = json.loads(cached)
+                if metadata.get("format_version") == ARTIFACT_VERSION:
+                    return metadata
             result = self.http_objects(path)
-            metadata = {"files": [object_metadata(obj) for obj in result["objects"]],
+            metadata = {"format_version": ARTIFACT_VERSION,
+                        "files": [object_metadata(obj) for obj in result["objects"]],
                         "scanned_flows": result["scanned_flows"],
                         "skipped_flows": result["skipped_flows"],
                         "limited": result["limited"], "note": result["note"]}
@@ -353,11 +533,13 @@ class PcapService:
     # ---------------------------------------------------------------- inventory
     def _ensure_inventory(self, path: Path) -> str:
         key, identity = self._identity(path)
-        with self._lock, self._connect() as db:
+        with self._locked_source(key), self._connect() as db:
             old = db.execute(
-                "SELECT size, mtime_ns, ctime_ns FROM inventory WHERE path=?", (key,)
+                "SELECT size, mtime_ns, ctime_ns, format_version "
+                "FROM inventory WHERE path=?",
+                (key,),
             ).fetchone()
-            if old == identity:
+            if self._row_matches(old, identity, INVENTORY_VERSION):
                 return key
             digest = self._digest(path)
             result = build_inventory(Path(key))
@@ -474,11 +656,14 @@ class PcapService:
         return query
 
     def hosts(self, path: Path, *, query: str | None = None, page: int = 1,
-              page_size: int = DEFAULT_PAGE_SIZE) -> dict:
+              page_size: int = DEFAULT_PAGE_SIZE, time_from: str | None = None, time_to: str | None = None) -> dict:
         key = self._ensure_inventory(path)
         offset, limit, page = self._page_args(page, page_size)
         query = self._validate_query(query)
         where, params = "path=?", [key]
+        clauses = [where]
+        _time_clauses(clauses,params,time_from,time_to,"first_time","last_time")
+        where = " AND ".join(clauses)
         if query:
             where += " AND address LIKE ? ESCAPE '\\'"
             params.append(self._like(query))
@@ -502,16 +687,23 @@ class PcapService:
         for item in items:
             item["first_time"] = _iso(item["first_time"])
             item["last_time"] = _iso(item["last_time"])
-        return {**meta, "items": items, "total": total, "page": page,
+        return {**meta, "time_filter_semantics":"interval_overlap; counters cover the full host/session lifetime", "items": items, "total": total, "page": page,
                 "page_size": page_size, "has_more": offset + len(items) < total}
 
     def flows(self, path: Path, *, query: str | None = None, protocol: str | None = None,
               address: str | None = None, port: int | None = None,
-              page: int = 1, page_size: int = DEFAULT_PAGE_SIZE) -> dict:
+              page: int = 1, page_size: int = DEFAULT_PAGE_SIZE, session_id: int | None = None, time_from: str | None = None, time_to: str | None = None, sort: str = "session_id", min_bytes: int = 0) -> dict:
+        order={"session_id":"session_id ASC","bytes":"bytes DESC, session_id ASC","packets":"packets DESC, session_id ASC","first_time":"first_time DESC, session_id ASC","last_time":"last_time DESC, session_id ASC"}.get(sort)
+        if not order or min_bytes<0:raise ValueError("Invalid sort or min_bytes")
         key = self._ensure_inventory(path)
         offset, limit, page = self._page_args(page, page_size)
         query = self._validate_query(query)
         clauses, params = ["path=?"], [key]
+        if session_id is not None:
+            if session_id < 1:
+                raise ValueError("session_id must be positive")
+            clauses.append("session_id=?")
+            params.append(session_id)
         if query:
             clauses.append(
                 "(a_ip LIKE ? ESCAPE '\\' OR b_ip LIKE ? ESCAPE '\\' "
@@ -536,6 +728,8 @@ class PcapService:
                 raise ValueError("invalid port filter")
             clauses.append("(a_port=? OR b_port=?)")
             params.extend([port, port])
+        _time_clauses(clauses,params,time_from,time_to,"first_time","last_time")
+        clauses.append("bytes>=?");params.append(min_bytes)
         where = " AND ".join(clauses)
         with self._connect() as db:
             total = db.execute(
@@ -546,7 +740,7 @@ class PcapService:
                 "first_packet, last_packet, first_time, last_time, packets, bytes, "
                 "a_packets, b_packets, closed, saw_syn, saw_fin, saw_rst, "
                 "tls_sni, tls_version "
-                f"FROM sessions WHERE {where} ORDER BY first_packet LIMIT ? OFFSET ?",
+                f"FROM sessions WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             ).fetchall()
             meta = self._inventory_meta(key, db)
@@ -563,19 +757,19 @@ class PcapService:
             item["first_time"] = _iso(item["first_time"])
             item["last_time"] = _iso(item["last_time"])
             item["label"] = f"{item['a_ip']}:{item['a_port']} → {item['b_ip']}:{item['b_port']}"
-        return {**meta, "items": items, "total": total, "page": page,
+        return {**meta, "time_filter_semantics":"interval_overlap; counters cover the full host/session lifetime", "items": items, "total": total, "page": page,
                 "page_size": page_size, "has_more": offset + len(items) < total}
 
     def dns(self, path: Path, *, qname: str | None = None, qtype: int | None = None,
             response: bool | None = None, transport: str | None = None,
-            page: int = 1, page_size: int = DEFAULT_PAGE_SIZE) -> dict:
+            page: int = 1, page_size: int = DEFAULT_PAGE_SIZE, exact: bool = False, time_from: str | None = None, time_to: str | None = None) -> dict:
         key = self._ensure_inventory(path)
         offset, limit, page = self._page_args(page, page_size)
         qname = self._validate_query(qname)
         clauses, params = ["path=?"], [key]
         if qname:
-            clauses.append("qname LIKE ? ESCAPE '\\'")
-            params.append(self._like(qname))
+            clauses.append("qname = ? COLLATE NOCASE" if exact else "qname LIKE ? ESCAPE '\\'")
+            params.append(qname if exact else self._like(qname))
         if qtype is not None:
             if not 0 <= qtype <= 65535:
                 raise ValueError("invalid qtype filter")
@@ -590,6 +784,7 @@ class PcapService:
                 raise ValueError("transport filter must be tcp or udp")
             clauses.append("transport=?")
             params.append(transport)
+        _time_clauses(clauses,params,time_from,time_to,"time","time")
         where = " AND ".join(clauses)
         with self._connect() as db:
             total = db.execute(
@@ -624,7 +819,7 @@ class PcapService:
                 "page_size": page_size, "has_more": offset + len(items) < total}
 
     def tls(self, path: Path, *, sni: str | None = None, page: int = 1,
-            page_size: int = DEFAULT_PAGE_SIZE) -> dict:
+            page_size: int = DEFAULT_PAGE_SIZE, server_ip: str | None = None, time_from: str | None = None, time_to: str | None = None) -> dict:
         key = self._ensure_inventory(path)
         offset, limit, page = self._page_args(page, page_size)
         sni = self._validate_query(sni)
@@ -632,6 +827,9 @@ class PcapService:
         if sni:
             clauses.append("sni LIKE ? ESCAPE '\\'")
             params.append(self._like(sni))
+        if server_ip:
+            clauses.append("server_ip=?");params.append(server_ip)
+        _time_clauses(clauses,params,time_from,time_to,"time","time")
         where = " AND ".join(clauses)
         with self._connect() as db:
             total = db.execute(
@@ -658,6 +856,10 @@ class PcapService:
             item["certificates"] = json.loads(item["certificates"])
             item["warnings"] = json.loads(item["warnings"])
             item["handshake_types"] = json.loads(item["handshake_types"])
+        for item in items:
+            item["sni_status"] = "observed" if item.get("sni") else "not_observed"
+            if not item.get("sni"):
+                item["sni_note"] = "No SNI decoded from captured cleartext ClientHello; check handshake_types, complete and warnings. Absence does not prove the host used no SNI."
         return {**meta, "items": items, "total": total, "page": page,
                 "page_size": page_size, "has_more": offset + len(items) < total}
 
@@ -674,70 +876,79 @@ class PcapService:
         return [dict(zip(columns, row)) for row in rows]
 
     def _ensure_artifacts(self, path: Path) -> str:
-        key = self._ensure_inventory(path)
-        _key, identity = self._identity(path)
-        with self._lock, self._connect() as db:
-            old = db.execute(
-                "SELECT size, mtime_ns, ctime_ns FROM artifact_meta WHERE path=?", (key,)
-            ).fetchone()
-            if old == identity:
+        for _attempt in range(4):
+            key = self._ensure_inventory(path)
+            key_after, identity = self._identity(path)
+            if key_after != key:
+                continue
+            with self._locked_source(key), self._connect() as db:
+                key_now, identity_now = self._identity(path)
+                if key_now != key or identity_now != identity:
+                    continue
+                old = db.execute(
+                    "SELECT size, mtime_ns, ctime_ns, format_version "
+                    "FROM artifact_meta WHERE path=?",
+                    (key,),
+                ).fetchone()
+                if self._row_matches(old, identity, ARTIFACT_VERSION):
+                    return key
+                dns_rows = self._dns_rows(key, db)
+                digest = self._digest(path)
+                result = build_artifacts(Path(key), dns_records=dns_rows)
+                current = path.stat()
+                if (current.st_size, current.st_mtime_ns, current.st_ctime_ns) != identity:
+                    raise ValueError("capture changed while it was being indexed")
+                for table in ("artifact_files", "artifact_messages",
+                              "artifact_credentials", "artifact_parameters",
+                              "artifact_unsupported"):
+                    db.execute(f"DELETE FROM {table} WHERE path=?", (key,))
+                db.executemany(
+                    "INSERT INTO artifact_files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(key, f["artifact_id"], f["kind"],
+                      f["name"], f["url"], f["host"], f["media_type"], f["size"],
+                      f["sha256"], int(f["complete"]), int(f["decoded"]), f["status"],
+                      f["content_encoding"], f["session_id"], f["first_packet"])
+                     for f in result["files"] + result["images"]],
+                )
+                db.executemany(
+                    "INSERT INTO artifact_messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(key, ordinal, m["protocol"], m["source"], m["direction"],
+                      m.get("sender", ""), json.dumps(m.get("recipients", [])),
+                      m.get("subject", ""), m.get("date", ""),
+                      m.get("message_id", ""), m.get("body_preview", ""),
+                      int(m.get("body_truncated", False)),
+                      int(m.get("complete", False)), m.get("session_id"),
+                      m.get("packet", 0), m.get("raw_size", 0))
+                     for ordinal, m in enumerate(result["messages"], 1)],
+                )
+                db.executemany(
+                    "INSERT INTO artifact_credentials VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    [(key, ordinal, c["protocol"], c["method"], c["username"],
+                      c["secret"], int(c["secret_present"]), c["confidence"],
+                      c["session_id"], c["packet"], json.dumps(c["warnings"]))
+                     for ordinal, c in enumerate(result["credentials"], 1)],
+                )
+                db.executemany(
+                    "INSERT INTO artifact_parameters VALUES (?,?,?,?,?,?,?,?,?)",
+                    [(key, ordinal, p["source"], p["protocol"], p["name"], p["value"],
+                      p["host"], p["session_id"], p["packet"])
+                     for ordinal, p in enumerate(result["parameters"], 1)],
+                )
+                db.executemany(
+                    "INSERT INTO artifact_unsupported VALUES (?,?,?,?)",
+                    [(key, u["protocol"], u["port"], u["reason"])
+                     for u in result["unsupported"]],
+                )
+                db.execute(
+                    "REPLACE INTO artifact_meta VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, *identity, digest, datetime.now(timezone.utc).isoformat(),
+                     result["format_version"], json.dumps(result["counts"]),
+                     json.dumps(result["unsupported"]), json.dumps(result["warnings"]),
+                     int(result["limited"]), result["note"]),
+                )
                 return key
-            dns_rows = self._dns_rows(key, db)
-            digest = self._digest(path)
-            result = build_artifacts(Path(key), dns_records=dns_rows)
-            current = path.stat()
-            if (current.st_size, current.st_mtime_ns, current.st_ctime_ns) != identity:
-                raise ValueError("capture changed while it was being indexed")
-            for table in ("artifact_files", "artifact_messages",
-                          "artifact_credentials", "artifact_parameters",
-                          "artifact_unsupported"):
-                db.execute(f"DELETE FROM {table} WHERE path=?", (key,))
-            db.executemany(
-                "INSERT INTO artifact_files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(key, f["artifact_id"], f["kind"],
-                  f["name"], f["url"], f["host"], f["media_type"], f["size"],
-                  f["sha256"], int(f["complete"]), int(f["decoded"]), f["status"],
-                  f["content_encoding"], f["session_id"], f["first_packet"])
-                 for f in result["files"] + result["images"]],
-            )
-            db.executemany(
-                "INSERT INTO artifact_messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(key, ordinal, m["protocol"], m["source"], m["direction"],
-                  m.get("sender", ""), json.dumps(m.get("recipients", [])),
-                  m.get("subject", ""), m.get("date", ""),
-                  m.get("message_id", ""), m.get("body_preview", ""),
-                  int(m.get("body_truncated", False)),
-                  int(m.get("complete", False)), m.get("session_id"),
-                  m.get("packet", 0), m.get("raw_size", 0))
-                 for ordinal, m in enumerate(result["messages"], 1)],
-            )
-            db.executemany(
-                "INSERT INTO artifact_credentials VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                [(key, ordinal, c["protocol"], c["method"], c["username"],
-                  c["secret"], int(c["secret_present"]), c["confidence"],
-                  c["session_id"], c["packet"], json.dumps(c["warnings"]))
-                 for ordinal, c in enumerate(result["credentials"], 1)],
-            )
-            db.executemany(
-                "INSERT INTO artifact_parameters VALUES (?,?,?,?,?,?,?,?,?)",
-                [(key, ordinal, p["source"], p["protocol"], p["name"], p["value"],
-                  p["host"], p["session_id"], p["packet"])
-                 for ordinal, p in enumerate(result["parameters"], 1)],
-            )
-            db.executemany(
-                "INSERT INTO artifact_unsupported VALUES (?,?,?,?)",
-                [(key, u["protocol"], u["port"], u["reason"])
-                 for u in result["unsupported"]],
-            )
-            db.execute(
-                "REPLACE INTO artifact_meta VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (key, *identity, digest, datetime.now(timezone.utc).isoformat(),
-                 result["format_version"], json.dumps(result["counts"]),
-                 json.dumps(result["unsupported"]), json.dumps(result["warnings"]),
-                 int(result["limited"]), result["note"]),
-            )
-            return key
 
+        raise ValueError("capture changed while it was being indexed")
     def _artifact_meta(self, key: str, db) -> dict:
         row = db.execute(
             "SELECT counts, unsupported, warnings, limited, note, built_at "
@@ -963,7 +1174,7 @@ class PcapService:
                 "page_size": page_size, "has_more": offset + len(items) < total}
 
     def keywords(self, path: Path, query: str, *, page: int = 1,
-                 page_size: int = DEFAULT_PAGE_SIZE) -> dict:
+                 page_size: int = DEFAULT_PAGE_SIZE, time_from: str | None = None, time_to: str | None = None, distinct: bool = False) -> dict:
         """Search indexed artifact metadata and bounded text.
 
         Each hit reports its source kind, the matching field/value and packet /
@@ -1033,13 +1244,66 @@ class PcapService:
                 hits.append({"section": "dns", "kind": "DNS", "field": "qname",
                              "value": row[1], "detail": row[2], "session_id": row[4],
                              "packet": row[0]})
+        candidate_count=len(hits)
+        if time_from or time_to:
+            lower,upper=_time_bounds(time_from,time_to)
+            self._ensure(path)
+            numbers=sorted({h["packet"] for h in hits if h.get("packet")})
+            timestamps={}
+            with self._connect() as db:
+                for index in range(0,len(numbers),300):
+                    chunk=numbers[index:index+300]
+                    for number,row in db.execute("SELECT number,row_json FROM packets WHERE path=? AND number IN ("+",".join("?" for _ in chunk)+")",[key,*chunk]):
+                        raw=json.loads(row).get("time")
+                        try:stamp=datetime.fromisoformat(raw.replace("Z","+00:00")).timestamp()
+                        except (ValueError,AttributeError,TypeError):continue
+                        timestamps[number]=stamp
+            hits=[h for h in hits if h.get("packet") in timestamps
+                and (lower is None or timestamps[h["packet"]]>=lower)
+                and (upper is None or timestamps[h["packet"]]<=upper)]
+        if distinct:
+            grouped={}
+            for hit in hits:
+                fingerprint=tuple(str(hit.get(k) or "") for k in ("section","kind","field","value","detail"))
+                if fingerprint in grouped:
+                    grouped[fingerprint]["occurrences"]+=1
+                else:grouped[fingerprint]={**hit,"occurrences":1}
+            hits=list(grouped.values())
         total = len(hits)
         window = hits[offset:offset + limit]
-        return {"query": query, "items": window, "total": total, "page": page,
+        return {"query": query, "distinct":distinct, "candidate_hits":candidate_count,
+                "search_scope":"artifact_metadata_and_bounded_previews_only", "raw_tcp_payload_searched":False,
+                "payload_search":{"tool":"pcap_packets","query_examples":['tcp.payload contains "MSSQLSvc"','tcp.payload_utf16le contains "oduconfig"'],
+                    "limits":"Per-packet captured frame prefix up to 64 KiB; no cross-packet reassembly or decryption. Follow pagination.next_call even for empty windows."},
+                "limitations":["Search considers at most 1000 matching records per artifact section before time filtering/deduplication; total is within this candidate set."], "items": window, "total": total, "page": page,
                 "page_size": page_size, "has_more": offset + len(window) < total,
                 "note": "Keyword search over bounded artifact metadata and preview "
                 "text. Named sensitive parameters are redacted; other captured "
                 "text may still contain sensitive data."}
+
+
+def _time_bounds(time_from, time_to):
+    values=[]
+    for text in (time_from,time_to):
+        if text is None:
+            values.append(None);continue
+        try:
+            stamp=datetime.fromisoformat(text.replace("Z","+00:00"))
+            if stamp.tzinfo is None: raise ValueError("timezone required")
+            values.append(stamp.timestamp())
+        except (ValueError,TypeError,AttributeError) as exc:
+            raise ValueError("Time filters require ISO-8601 timestamps with timezone") from exc
+    if all(v is not None for v in values) and values[0]>values[1]:
+        raise ValueError("time_from must not exceed time_to")
+    return values
+
+
+def _time_clauses(clauses,params,time_from,time_to,first="time",last="time"):
+    lower,upper=_time_bounds(time_from,time_to)
+    if lower is not None:
+        clauses.append(f"{last}>=?");params.append(lower)
+    if upper is not None:
+        clauses.append(f"{first}<=?");params.append(upper)
 
 
 def _iso(value: float | None) -> str | None:

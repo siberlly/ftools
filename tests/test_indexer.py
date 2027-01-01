@@ -372,3 +372,67 @@ def test_audit_records_scan_metadata_without_filenames(tmp_path: Path) -> None:
     serialized = audit_path.read_text(encoding="utf-8")
     assert "secret-name.txt" not in serialized
     indexer.cancel_all()
+
+
+def test_unresolved_trailing_slash_is_retained_with_honest_counters(tmp_path: Path) -> None:
+    ts = "2020-01-01 00:00:00 (UTC)"
+    unresolved_line = (
+        f"-/- * 3146616:\thome/user/cache/entries/\t{ts}\t{ts}\t{ts}\t{ts}\t0\t0\t0\n"
+    )
+    valid = (
+        f"r/r 900-128-1:\tUsers/good.txt\t{ts}\t{ts}\t{ts}\t{ts}\t12\t0\t0\n"
+    )
+    settings, store, indexer, record, _image, _audit = make_env(
+        tmp_path, unresolved_line + valid
+    )
+    indexer.start_scan(EV)
+    status = wait_for(indexer, record)
+    assert status.status == "incomplete"
+    assert status.error_code == "unresolved_lines"
+    assert status.parse_errors == 0
+    assert status.unresolved == 1
+    assert status.entries_seen == 2
+    assert status.entries_indexed == 1
+    assert status.complete is False
+    assert status.queryable is True
+    assert status.warning is not None
+    assert "1 of 2" in status.warning and "unresolved" in status.warning
+    assert store.count_parse_errors(EV, status.scan_id) == 0
+    assert store.count_unresolved(EV, status.scan_id) == 1
+    rows = store.list_unresolved(EV, status.scan_id)
+    assert rows[0]["raw_path"] == "home/user/cache/entries/"
+    assert rows[0]["inode"] == 3146616
+    assert rows[0]["fls_type"] == "-/-"
+    assert rows[0]["deleted"] == 1
+    assert rows[0]["raw_line"].startswith("-/- * 3146616:")
+    found = indexer.search(
+        record,
+        __import__("dfir_browser.core.index_models", fromlist=["FileSearchQuery"]).FileSearchQuery.create(
+            query="good.txt", default_page_size=100, max_page_size=500
+        ),
+    )
+    assert [e.basename for e in found.results] == ["good.txt"]
+    indexer.cancel_all()
+
+
+def test_mixed_parse_error_and_unresolved_counts_are_both_reported(tmp_path: Path) -> None:
+    ts = "2020-01-01 00:00:00 (UTC)"
+    content = (
+        "this is malformed\n"
+        f"-/- * 77:\thome/dir/\t{ts}\t{ts}\t{ts}\t{ts}\t0\t0\t0\n"
+        f"r/r 1-128-1:\tUsers/a.txt\t{ts}\t{ts}\t{ts}\t{ts}\t1\t0\t0\n"
+    )
+    settings, store, indexer, record, _image, _audit = make_env(tmp_path, content)
+    indexer.start_scan(EV)
+    status = wait_for(indexer, record)
+    assert status.status == "incomplete"
+    assert status.error_code == "parse_errors"
+    assert status.parse_errors == 1
+    assert status.unresolved == 1
+    assert status.entries_seen == 3
+    assert status.entries_indexed == 1
+    assert "could not be parsed" in (status.warning or "")
+    assert "unresolved" in (status.warning or "")
+    assert store.count_parse_errors(EV, status.scan_id) == 1
+    assert store.count_unresolved(EV, status.scan_id) == 1
+    indexer.cancel_all()

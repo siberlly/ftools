@@ -26,7 +26,7 @@ LOG_COLUMNS = (
     "parser_version, index_schema, status, phase, records_seen, "
     "records_indexed, parse_errors, first_event_time, last_event_time, "
     "extract_relpath, warnings_json, error_code, error_message, created_at, "
-    "started_at, completed_at"
+    "started_at, completed_at, case_id, item_id"
 )
 
 SCHEMA_SQL = """
@@ -189,6 +189,10 @@ class EvtxStore:
     def ensure_schema(self) -> None:
         with self._connect() as connection:
             connection.executescript(SCHEMA_SQL)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(evtx_logs)")}
+            for column in ("case_id", "item_id"):
+                if column not in columns:
+                    connection.execute(f"ALTER TABLE evtx_logs ADD COLUMN {column} TEXT")
             connection.executescript(INDEX_SQL)
             try:
                 connection.executescript(FTS_SQL)
@@ -207,6 +211,25 @@ class EvtxStore:
                 "WHERE status IN ('queued','running')"
             )
             return int(cursor.rowcount or 0)
+
+    def list_active_logs(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT log_id FROM evtx_logs "
+                "WHERE status IN ('queued','running') ORDER BY log_id"
+            ).fetchall()
+            return [str(row["log_id"]) for row in rows]
+
+    def mark_interrupted_log(self, log_id: str, message: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE evtx_logs SET status='interrupted', phase='ready', "
+                "error_code='evtx_interrupted', error_message=?, "
+                "completed_at=datetime('now') "
+                "WHERE log_id = ? AND status IN ('queued','running')",
+                (message[:500], log_id),
+            )
+            return bool(cursor.rowcount)
 
     # -- logs ----------------------------------------------------------
     def _log_from_row(self, row: sqlite3.Row) -> EvtxLog:
@@ -239,6 +262,8 @@ class EvtxStore:
             created_at=row["created_at"],
             started_at=row["started_at"],
             completed_at=row["completed_at"],
+            case_id=row["case_id"],
+            item_id=row["item_id"],
         )
 
     def get_log(self, log_id: str) -> EvtxLog:
@@ -308,6 +333,8 @@ class EvtxStore:
                     log.created_at,
                     log.started_at,
                     log.completed_at,
+                    log.case_id,
+                    log.item_id,
                 ),
             )
             connection.execute(
@@ -550,25 +577,17 @@ class EvtxStore:
             where.append("timestamp_utc <= ?")
             params.append(query.time_to)
 
-        fts_join = ""
-        if query.text and self.fts_enabled:
-            match = _fts_query(query.text)
-            if match:
-                fts_join = (
-                    " AND id IN (SELECT rowid FROM evtx_events_fts "
-                    "WHERE evtx_events_fts MATCH ?)"
-                )
-                params.append(match)
-        elif query.text:
-            where.append(
-                "(search_text LIKE ? ESCAPE '\\' OR raw_xml LIKE ? ESCAPE '\\')"
-            )
+        if query.text:
+            # FTS token boundaries and the 8 KiB search_text prefix are not a
+            # complete literal search. Query full stored fields, including old
+            # indexes, without requiring reindexing or interpreting FTS syntax.
+            columns = ("search_text", "event_data_json", "user_data",
+                       "rendering_info", "message", "raw_xml")
+            where.append("(" + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns) + ")")
             needle = f"%{escape_like(query.text)}%"
-            params.extend([needle, needle])
+            params.extend([needle] * len(columns))
 
         clause = (" WHERE " + " AND ".join(where)) if where else ""
-        if fts_join:
-            clause += fts_join
         order = "DESC" if query.sort_dir == "desc" else "ASC"
         offset = (query.page - 1) * query.page_size
         with self._connect() as connection:

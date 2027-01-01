@@ -7,17 +7,20 @@
     </div>
     <div class="dir-panel-badges">
       {% if entry.deleted %}
-        <span class="badge deleted">deleted</span>
+        <span class="badge deleted">đã xóa</span>
       {% else %}
-        <span class="badge ok">allocated</span>
+        <span class="badge ok">đã cấp phát</span>
       {% endif %}
-      <span class="badge kind">directory</span>
+      <span class="badge kind">thư mục</span>
+      {% if entry.filesystem %}
+      <span class="badge kind">{{ entry.filesystem }}{% if entry.scope == "logical" %} logical image{% else %} volume{% endif %}</span>
+      {% endif %}
     </div>
   </header>
 
   <p class="muted small-note">
-    Direct children from the SQLite filesystem index. {{ page.total }} entries.
-    Filenames, paths and timestamps are untrusted evidence data.
+    Các mục con trực tiếp từ index hệ thống tệp SQLite. {{ page.total }} entries.
+    Filenames, paths và timestamps are untrusted evidence data.
   </p>
 
   {% if page.warning %}
@@ -25,7 +28,7 @@
   {% endif %}
   {% if not page.complete %}
   <div class="alert error">
-    <strong>INCOMPLETE INDEX.</strong> This listing may be missing entries.
+    <strong>INDEX CHƯA ĐẦY ĐỦ.</strong> Danh sách này có thể thiếu mục.
   </div>
   {% endif %}
 
@@ -40,7 +43,7 @@
     </button>
     <button type="button" class="tree-btn"
             data-tree-sort="size" data-sort-dir="{{ 'desc' if page.sort == 'size' and page.sort_dir == 'asc' else 'asc' }}">
-      Size {{ "↑" if page.sort == "size" and page.sort_dir == "asc" else ("↓" if page.sort == "size" else "") }}
+      Kích thước {{ "↑" if page.sort == "size" and page.sort_dir == "asc" else ("↓" if page.sort == "size" else "") }}
     </button>
     <button type="button" class="tree-btn"
             data-tree-sort="modified" data-sort-dir="{{ 'desc' if page.sort == 'modified' and page.sort_dir == 'asc' else 'asc' }}">
@@ -56,8 +59,8 @@
     <table class="listing compact dir-table">
       <thead>
         <tr>
-          <th>Name</th><th>Type</th><th>Size</th><th class="num">MFT</th>
-          <th>Modified (UTC)</th><th>Deleted at (UTC)</th><th>Status</th>
+          <th>Tên</th><th>Loại</th><th>Kích thước</th><th class="num">MFT</th>
+          <th>Sửa đổi (UTC)</th><th>Xóa lúc (UTC)</th><th>Trạng thái</th>
         </tr>
       </thead>
       <tbody>
@@ -99,15 +102,15 @@
             {% if child.deleted %}
               <span class="badge deleted">DELETED</span>
             {% elif child.allocated %}
-              <span class="badge ok">allocated</span>
+              <span class="badge ok">đã cấp phát</span>
             {% else %}
-              <span class="badge unalloc">unallocated</span>
+              <span class="badge unalloc">chưa cấp phát</span>
             {% endif %}
           </td>
         </tr>
         {% endfor %}
         {% if not page.children %}
-        <tr><td colspan="7" class="muted">This directory is empty or has no loadable children.</td></tr>
+        <tr><td colspan="7" class="muted">Thư mục này trống hoặc không có mục con có thể tải.</td></tr>
         {% endif %}
       </tbody>
     </table>
@@ -116,17 +119,17 @@
   <div class="pagination">
     {% if page.prev_url %}
     <button type="button" class="tree-btn" data-tree-nav="{{ page.prev_url }}">
-      &larr; Previous
+      &larr; Trước
     </button>
     {% endif %}
-    <span class="muted">Page {{ page.page }} of {{ page.pages or 1 }}</span>
+    <span class="muted">Trang {{ page.page }}/{{ page.pages or 1 }}</span>
     {% if page.next_url %}
     <button type="button" class="tree-btn" data-tree-nav="{{ page.next_url }}">
-      Next &rarr;
+      Tiếp &rarr;
     </button>
     {% endif %}
     <a class="tree-link" href="/evidence/{{ page.evidence_id }}/entries?path={{ entry.path|urlencode }}">
-      Open recursive table
+      Mở recursive table
     </a>
   </div>
 </div>

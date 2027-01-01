@@ -16,6 +16,7 @@ from ..config import Settings
 from ..errors import DFIRError
 from ..filesystem import FilesystemService
 from ..index_store import IndexStore
+from ..job_locks import JobLocks, recover_inactive_jobs
 from ..indexer import FilesystemIndexer
 from .detector import classify_entry, inspect_evtx_header, level_name
 from .index import EvtxStore
@@ -26,6 +27,7 @@ from .models import (
     EvtxError,
     EvtxEvent,
     EvtxLog,
+    EvtxLogNotFound,
     EvtxLogNotReady,
     EvtxRejected,
     LOG_PHASES,
@@ -74,6 +76,7 @@ class EvtxService:
         index_store: IndexStore,
         audit,
         store: EvtxStore,
+        cases=None,
     ) -> None:
         self.settings = settings
         self.policy = policy
@@ -83,6 +86,7 @@ class EvtxService:
         self.index_store = index_store
         self.audit = audit
         self.store = store
+        self.cases = cases
         self._lock = threading.Lock()
         self._futures: dict[str, Future[None]] = {}
         self._executor = ThreadPoolExecutor(
@@ -90,7 +94,13 @@ class EvtxService:
             thread_name_prefix="dfir-evtx",
         )
         self.store.ensure_schema()
-        interrupted = self.store.recover_interrupted()
+        self.job_locks = JobLocks(settings.var_dir, "evtx")
+        interrupted = recover_inactive_jobs(
+            self.store.list_active_logs(),
+            self.job_locks,
+            self.store.mark_interrupted_log,
+            "process restarted before the EVTX index finished",
+        )
         if interrupted:
             logger.warning(
                 "marked %s EVTX log(s) interrupted after restart", interrupted
@@ -216,7 +226,7 @@ class EvtxService:
             and existing.status in {"ready", "partial"}
             and existing.index_schema == EVTX_SCHEMA_VERSION
             and existing.parser_version == self.settings.evtx_parser_version
-            and self._cached_copy_valid(existing)
+            and self._cached_copy_valid(existing, entry)
         ):
             return {
                 "started": False,
@@ -224,24 +234,6 @@ class EvtxService:
                 "log": existing.to_dict(),
                 "note": "existing EVTX index is valid; nothing was re-extracted",
             }
-        limit = max(1, int(self.settings.evtx_max_concurrent_jobs)) + max(
-            0, int(self.settings.evtx_max_queued_jobs)
-        )
-        with self._lock:
-            active = int(
-                self.store._connect()
-                .execute(
-                    "SELECT COUNT(*) AS n FROM evtx_logs "
-                    "WHERE status IN ('queued','running')"
-                )
-                .fetchone()["n"]
-            )
-        if active >= limit:
-            raise EvtxRejected(
-                "too many EVTX index jobs are queued or running",
-                code="evtx_queue_full",
-                details={"limit": limit},
-            )
         log = EvtxLog(
             log_id=log_id,
             evidence_id=record.evidence_id,
@@ -268,27 +260,70 @@ class EvtxService:
             warnings=list(candidate.warnings),
             created_at=_now(),
         )
-        if existing is not None and existing.entry_id == entry.id:
-            log.created_at = existing.created_at
-        self.store.upsert_log(log)
+        return self._queue_log(log, existing, rebuild=rebuild)
+
+    def _queue_log(self, log: EvtxLog, existing: EvtxLog | None, *, rebuild: bool) -> dict[str, Any]:
+        log_id = log.log_id
+        limit = max(1, int(self.settings.evtx_max_concurrent_jobs)) + max(
+            0, int(self.settings.evtx_max_queued_jobs)
+        )
         with self._lock:
-            future = self._executor.submit(
-                self._run_index, log_id, record.evidence_id, entry.id
+            running_future = self._futures.get(log_id)
+            if running_future is not None and not running_future.done():
+                return {
+                    "started": False,
+                    "cached": False,
+                    "log": existing.to_dict() if existing is not None else None,
+                    "note": "EVTX index already running in this process",
+                }
+            lock_fd = self.job_locks.try_acquire(log_id)
+            if lock_fd is None:
+                return {
+                    "started": False,
+                    "cached": False,
+                    "log": existing.to_dict() if existing is not None else None,
+                    "note": "EVTX index is already running in another process",
+                }
+            active = int(
+                self.store._connect()
+                .execute(
+                    "SELECT COUNT(*) AS n FROM evtx_logs "
+                    "WHERE status IN ('queued','running')"
+                )
+                .fetchone()["n"]
             )
-            self._futures[log_id] = future
+            if active >= limit:
+                self.job_locks.release(lock_fd)
+                raise EvtxRejected(
+                    "too many EVTX index jobs are queued or running",
+                    code="evtx_queue_full",
+                    details={"limit": limit},
+                )
+        if existing is not None:
+            log.created_at = existing.created_at
+        try:
+            self.store.upsert_log(log)
+            with self._lock:
+                future = self._executor.submit(
+                    self._run_index, log_id, log.evidence_id, log.entry_id
+                )
+                self._futures[log_id] = future
             future.add_done_callback(
-                lambda _f, key=log_id: self._forget(key)
+                lambda _f, key=log_id, fd=lock_fd: self._finish_job(key, fd)
             )
+        except Exception:
+            self.job_locks.release(lock_fd)
+            raise
         self.audit.event(
             "evtx_index_start",
-            evidence_id=record.evidence_id,
+            evidence_id=log.evidence_id or None,
             request_id=get_correlation_id(),
             details={
                 "log_id": log_id,
-                "entry_id": entry.id,
-                "inode": entry.inode,
-                "channel": candidate.channel,
-                "rebuild": bool(rebuild),
+                "entry_id": log.entry_id,
+                "inode": log.inode,
+                "channel": log.detected_channel,
+                "rebuild": bool(rebuild), "case_id": log.case_id, "item_id": log.item_id,
             },
         )
         return {
@@ -298,9 +333,55 @@ class EvtxService:
             "note": "EVTX index job started",
         }
 
+    @staticmethod
+    def case_log_id(case_id: str, item_id: str) -> str:
+        return "evtx_case_" + hashlib.sha256(f"{case_id}\0{item_id}".encode()).hexdigest()[:24]
+
+    def case_log(self, case_id: str, item_id: str) -> EvtxLog:
+        self.cases.file_for_download(case_id, item_id)
+        log = self.store.get_log(self.case_log_id(case_id, item_id))
+        if (log.case_id, log.item_id) != (case_id, item_id):
+            raise EvtxRejected("Event log belongs to another case attachment", code="evtx_log_case_mismatch")
+        return log
+
+    def start_case_index(self, case_id: str, item_id: str, *, rebuild: bool = False) -> dict[str, Any]:
+        path, item = self.cases.file_for_download(case_id, item_id)
+        if path.stat().st_size > int(self.settings.evtx_max_file_size):
+            raise EvtxRejected("EVTX attachment exceeds the configured size limit", code="evtx_file_too_large")
+        header = inspect_evtx_header(path)
+        if not header.signature_valid:
+            raise EvtxRejected(header.error or "Invalid EVTX file", code="evtx_invalid_signature")
+        log_id = self.case_log_id(case_id, item_id)
+        try:
+            existing = self.case_log(case_id, item_id)
+        except EvtxLogNotFound:
+            existing = None
+        if (existing and not rebuild and existing.status in {"ready", "partial"}
+                and existing.index_schema == EVTX_SCHEMA_VERSION
+                and existing.parser_version == self.settings.evtx_parser_version
+                and existing.sha256 == item["sha256"]
+                and _sha256_file(path)[0] == existing.sha256):
+            return {"started": False, "cached": True, "log": existing.to_dict(), "note": "Existing attachment index is valid"}
+        log = EvtxLog(
+            log_id=log_id, evidence_id="", entry_id=0, inode=None,
+            evidence_path=item["name"], filename=item["name"],
+            detected_channel=item["name"].removesuffix(".evtx").replace("%4", "/"),
+            size=path.stat().st_size, sha256=None, allocated=True, deleted=False,
+            parser=EvtxBackend.name, parser_version=self.settings.evtx_parser_version,
+            index_schema=EVTX_SCHEMA_VERSION, status="queued", phase="queued",
+            records_seen=0, records_indexed=0, parse_errors=0,
+            first_event_time=None, last_event_time=None, created_at=_now(),
+            case_id=case_id, item_id=item_id,
+        )
+        return self._queue_log(log, existing, rebuild=rebuild)
+
     def _forget(self, log_id: str) -> None:
         with self._lock:
             self._futures.pop(log_id, None)
+
+    def _finish_job(self, log_id: str, lock_fd: int) -> None:
+        self._forget(log_id)
+        self.job_locks.release(lock_fd)
 
     def _run_index(self, log_id: str, evidence_id: str, entry_id: int) -> None:
         started = time.monotonic()
@@ -310,9 +391,13 @@ class EvtxService:
             log = self.store.get_log(log_id)
             log.started_at = _now()
             self.store.update_phase(log_id, "extracting")
-            record = self.evidence.get(evidence_id)
-            entry = self.indexer.tree_entry(record, entry_id)
-            extracted, reused, note = self._prepare_copy(log, record, entry)
+            if log.item_id:
+                extracted, source_item = self.cases.file_for_download(log.case_id, log.item_id)
+                note = None
+            else:
+                record = self.evidence.get(evidence_id)
+                entry = self.indexer.tree_entry(record, entry_id)
+                extracted, reused, note = self._prepare_copy(log, record, entry)
             size = extracted.stat().st_size
             if size > int(self.settings.evtx_max_file_size):
                 self._fail(
@@ -323,6 +408,8 @@ class EvtxService:
                 return
             self.store.update_phase(log_id, "validating")
             sha256, hashed = _sha256_file(extracted)
+            if log.item_id and sha256 != source_item["sha256"]:
+                raise EvtxRejected("Attachment hash differs from its manifest", code="evtx_source_changed")
             header = inspect_evtx_header(extracted)
             if not header.signature_valid:
                 self._fail(
@@ -566,9 +653,16 @@ class EvtxService:
             )
         return resolved
 
-    def _cached_copy_valid(self, log: EvtxLog) -> bool:
+    def _cached_copy_valid(self, log: EvtxLog, entry=None) -> bool:
         if not log.extract_relpath or not log.sha256:
             return False
+        if entry is not None:
+            if (
+                log.evidence_id != entry.evidence_id
+                or log.evidence_path != entry.full_path
+                or (log.inode is not None and log.inode != entry.inode)
+            ):
+                return False
         try:
             resolved = self._validate_extracted(
                 str(self.settings.var_dir / log.extract_relpath),
@@ -591,10 +685,13 @@ class EvtxService:
     # queries
     # ------------------------------------------------------------------
     def status(self, log_id: str) -> EvtxLog:
-        return self.store.get_log(log_id)
+        log = self.store.get_log(log_id)
+        if log.item_id:
+            self.cases.file_for_download(log.case_id, log.item_id)
+        return log
 
     def _require_ready(self, log_id: str) -> EvtxLog:
-        log = self.store.get_log(log_id)
+        log = self.status(log_id)
         if log.status not in {"ready", "partial"}:
             raise EvtxLogNotReady(
                 "EVTX log index is not ready",
@@ -756,11 +853,17 @@ class EvtxService:
     def _resolve_log_ids(
         self, record, log_ids: list[str] | None
     ) -> list[str]:
+        if isinstance(record, EvtxLog) and record.item_id:
+            self.case_log(record.case_id, record.item_id)
+            if log_ids and log_ids != [record.log_id]:
+                raise EvtxRejected("Query must stay within this attachment", code="evtx_log_case_mismatch")
+            self._require_ready(record.log_id)
+            return [record.log_id]
         if log_ids:
             resolved = []
             for log_id in log_ids:
                 log = self.store.get_log(str(log_id))
-                if log.evidence_id != record.evidence_id:
+                if log.item_id or log.evidence_id != record.evidence_id:
                     raise EvtxRejected(
                         "log belongs to a different evidence",
                         code="evtx_log_evidence_mismatch",

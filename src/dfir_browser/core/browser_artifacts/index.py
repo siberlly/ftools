@@ -267,6 +267,24 @@ class BrowserStore:
             )
             return int(cursor.rowcount or 0)
 
+    def list_active_artifacts(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT artifact_id FROM browser_artifacts "
+                "WHERE status IN ('queued','running') ORDER BY artifact_id"
+            ).fetchall()
+            return [str(row["artifact_id"]) for row in rows]
+
+    def mark_interrupted_artifact(self, artifact_id: str, message: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE browser_artifacts SET status='interrupted', phase='ready', "
+                "error_code='browser_interrupted', error_message=?, completed_at=? "
+                "WHERE artifact_id = ? AND status IN ('queued','running')",
+                (message[:500], _now(), artifact_id),
+            )
+            return bool(cursor.rowcount)
+
     # -- artifacts -----------------------------------------------------
     @staticmethod
     def _artifact_from_row(row: sqlite3.Row) -> SourceArtifact:
@@ -1143,6 +1161,25 @@ class BrowserStore:
 
     def get_download(self, download_id: int) -> dict[str, Any]:
         return self.get_record("download", download_id)
+
+    def artifact_tab_counts(self, evidence_id: str, artifact_id: str) -> dict[str, int]:
+        with self._connect() as connection:
+            def count(table: str) -> int:
+                return int(connection.execute(
+                    f"SELECT COUNT(*) AS n FROM {table} WHERE artifact_id = ?",
+                    (artifact_id,),
+                ).fetchone()["n"])
+            profiles = int(connection.execute(
+                "SELECT COUNT(DISTINCT profile_id) AS n FROM browser_profiles "
+                "WHERE evidence_id = ? AND artifact_id = ?",
+                (evidence_id, artifact_id),
+            ).fetchone()["n"])
+            return {
+                "downloads": count("browser_downloads"),
+                "history": count("browser_visits"),
+                "cache": count("browser_cache"),
+                "profiles": profiles,
+            }
 
     def stats(self) -> dict[str, int]:
         with self._connect() as connection:

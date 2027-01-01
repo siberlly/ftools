@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 from dfir_browser.core.config import Settings
-from dfir_browser.core.index_models import EntryNotFoundError, InvalidEntryIdError
+from dfir_browser.core.index_models import (
+    INDEX_SCHEMA_VERSION,
+    EntryNotFoundError,
+    InvalidEntryIdError,
+)
 from dfir_browser.core.index_store import IndexStore
 from dfir_browser.core.models import EvidenceRecord, Layout
 from dfir_browser.core.services import build_services
@@ -74,7 +78,7 @@ def services(tmp_path, monkeypatch):
             "filesystem": "NTFS",
             "offset_sectors": 0,
             "fls_version": "",
-            "index_schema_version": 3,
+            "index_schema_version": INDEX_SCHEMA_VERSION,
             "scanner_version": SCANNER,
         },
         "2020-01-01T00:00:00Z",

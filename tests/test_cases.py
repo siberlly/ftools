@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 
 import pytest
@@ -74,3 +75,39 @@ def test_legacy_evidence_defaults_to_default_case() -> None:
         }
     )
     assert record.case_id == "case01"
+
+
+def test_create_with_name_only_generates_case_id(tmp_path: Path) -> None:
+    cases, _ = manager(tmp_path)
+    created = cases.create(name="Điều tra mạng 2026")
+    assert created.case_id == "dieu-tra-mang-2026"
+    assert created.name == "Điều tra mạng 2026"
+    assert created.description == ""
+    assert cases.active().case_id == "dieu-tra-mang-2026"
+
+    duplicate = cases.create("Điều tra mạng 2026")
+    assert duplicate.case_id == "dieu-tra-mang-2026-2"
+    assert cases.active().case_id == "dieu-tra-mang-2026-2"
+
+    assert cases.create(name="!!!").case_id == "case"
+    assert cases.create(name="###").case_id == "case-2"
+
+    long_id = cases.create(name="A" * 120).case_id
+    assert len(long_id) <= 64
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", long_id)
+    with pytest.raises(CaseError):
+        cases.create(name="   ")
+
+
+def test_update_case_name_and_description(tmp_path: Path) -> None:
+    cases, _ = manager(tmp_path)
+    created = cases.create(name="Lab 01")
+    updated = cases.update(created.case_id, name="Lab 01 renamed", description="note")
+    assert updated.name == "Lab 01 renamed"
+    assert updated.description == "note"
+    assert cases.get(created.case_id).name == "Lab 01 renamed"
+    assert cases.update(created.case_id, name="Lab 01").name == "Lab 01"
+    with pytest.raises(CaseError):
+        cases.update(created.case_id, name="   ")
+    with pytest.raises(CaseError):
+        cases.update("missing", name="nope")

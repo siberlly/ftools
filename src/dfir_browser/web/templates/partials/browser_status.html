@@ -5,16 +5,16 @@
   {% elif artifact %}
   <p class="small-note">
     <span class="badge {% if artifact.status == 'ready' %}ok{% elif artifact.status == 'partial' %}unalloc{% elif artifact.status == 'failed' %}deleted{% else %}kind{% endif %}">{{ artifact.status }}</span>
-    phase {{ artifact.phase }}
-    {% if started is defined and started %}(started){% endif %}
-    {% if cached is defined and cached %}(cached){% endif %}
+    giai đoạn {{ artifact.phase }}
+    {% if started is defined and started %}(đã bắt đầu){% endif %}
+    {% if cached is defined and cached %}(đã cache){% endif %}
   </p>
   <p class="small-note muted">
-    seen {{ artifact.records_seen }} · indexed {{ artifact.records_indexed }}
-    · errors {{ artifact.parse_errors }}
-    {% if artifact.warnings %}<br>warnings: {{ artifact.warnings|join("; ") }}{% endif %}
+    đã thấy {{ artifact.records_seen }} · đã index {{ artifact.records_indexed }}
+    · lỗi {{ artifact.parse_errors }}
+    {% if artifact.warnings %}<br>cảnh báo: {{ artifact.warnings|join("; ") }}{% endif %}
   </p>
   {% else %}
-  <p class="muted small-note">No status available.</p>
+  <p class="muted small-note">Không có trạng thái.</p>
   {% endif %}
 </div>

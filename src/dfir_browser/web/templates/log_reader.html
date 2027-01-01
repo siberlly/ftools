@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Đọc log · {{ title }}{% endblock %}
+{% block content %}
+<a class="back-link" href="/evidence/{{ evidence_id }}?entry={{ entry_id }}">← Quay lại chứng cứ</a>
+<header class="page-header"><div><h1>Đọc log / văn bản</h1><p class="page-summary">{{ title }}</p></div></header>
+<section data-log-reader-url="/api/evidence/{{ evidence_id }}/entries/{{ entry_id }}/log">
+  <p>Đang mở file từ bản trích xuất chỉ đọc…</p>
+</section>
+{% endblock %}

@@ -27,36 +27,36 @@
 
 {% if listing.source == "live" %}
 <div class="alert warn">
-  <strong>LIVE RESULT</strong> &mdash; index status:
+  <strong>KẾT QUẢ TRỰC TIẾP</strong> &mdash; trạng thái index:
   {{ listing.index_status or "unknown" }}.
-  {{ listing.warning or "This listing comes directly from fls." }}
+  {{ listing.warning or "Danh sách này lấy trực tiếp từ fls." }}
 </div>
 {% elif not listing.complete %}
 <div class="alert warn">
-  <strong>INCOMPLETE INDEX RESULT.</strong>
-  {{ listing.warning or "This index may be missing entries." }}
+  <strong>KẾT QUẢ INDEX CHƯA ĐẦY ĐỦ.</strong>
+  {{ listing.warning or "Index này có thể thiếu mục." }}
 </div>
 {% endif %}
 
 {% if listing.truncated %}
 <div class="alert error" role="alert">
-  <strong>INCOMPLETE LISTING.</strong>
+  <strong>DANH SÁCH CHƯA ĐẦY ĐỦ.</strong>
   {{ listing.warning }}
-  <span class="badge deleted">truncated</span>
+  <span class="badge deleted">bị cắt</span>
 </div>
 {% endif %}
 
 <p class="muted">
   {% if listing.source == "index" %}
-    Indexed path <code>/{{ listing.path }}</code> &middot;
-    page {{ listing.page }} &middot; {{ listing.total }} entries &middot;
-    {% if listing.complete %}complete{% else %}incomplete{% endif %}
+    Đường dẫn đã index <code>/{{ listing.path }}</code> &middot;
+    trang {{ listing.page }} &middot; {{ listing.total }} mục &middot;
+    {% if listing.complete %}hoàn tất{% else %}chưa đầy đủ{% endif %}
   {% else %}
-    MFT entry {{ listing.inode }} &middot; live fls &middot;
-    offset {{ listing.offset_sectors }} sectors &middot;
-    {% if listing.complete %}complete{% else %}incomplete{% endif %}
+    MFT entry {{ listing.inode }} &middot; fls trực tiếp &middot;
+    offset {{ listing.offset_sectors }} sector &middot;
+    {% if listing.complete %}hoàn tất{% else %}chưa đầy đủ{% endif %}
   {% endif %}
-  &middot; {{ listing.entries|length }} shown
+  &middot; hiển thị {{ listing.entries|length }}
 </p>
 
 {% if listing.source == "index" %}
@@ -64,7 +64,7 @@
   <button type="button" class="tab"
           hx-get="/evidence/{{ listing.evidence_id }}/entries?path={{ listing.path|urlencode }}"
           hx-target="#tab-content" hx-swap="innerHTML">
-    All entries under this directory
+    Tất cả mục trong thư mục này
   </button>
 </div>
 {% endif %}
@@ -84,12 +84,12 @@
   <table class="listing">
     <thead>
       <tr>
-        <th>Name</th>
-        <th>Type</th>
-        <th>Size</th>
+        <th>Tên</th>
+        <th>Loại</th>
+        <th>Kích thước</th>
         <th class="num">MFT</th>
-        <th>Modified (UTC)</th>
-        <th>Status</th>
+        <th>Sửa đổi (UTC)</th>
+        <th>Trạng thái</th>
       </tr>
     </thead>
     <tbody>
@@ -105,12 +105,12 @@
                     hx-get="/evidence/{{ listing.evidence_id }}/browse?inode={{ entry.inode }}"
                     {% endif %}
                     hx-target="#tab-content" hx-swap="innerHTML"
-                    title="Open directory">{{ entry_name }}</button>
+                    title="Mở thư mục">{{ entry_name }}</button>
           {% elif entry.inode %}
             <button type="button" class="link"
                     hx-get="/evidence/{{ listing.evidence_id }}/stat/{{ entry.inode }}"
                     hx-target="#detail" hx-swap="innerHTML"
-                    title="Show metadata">{{ entry_name }}</button>
+                    title="Xem siêu dữ liệu">{{ entry_name }}</button>
           {% else %}
             {{ entry_name }}
           {% endif %}
@@ -121,9 +121,9 @@
         <td class="nowrap">{{ entry.mtime or "" }}</td>
         <td class="nowrap">
           {% if entry.deleted %}
-            <span class="badge deleted">DELETED / UNALLOCATED</span>
+            <span class="badge deleted">ĐÃ XÓA / CHƯA CẤP PHÁT</span>
           {% else %}
-            <span class="badge ok">allocated</span>
+            <span class="badge ok">đã cấp phát</span>
           {% endif %}
         </td>
       </tr>
@@ -137,16 +137,16 @@
   {% if listing.prev_url %}
   <button type="button" class="tab"
           hx-get="{{ listing.prev_url }}" hx-target="#tab-content"
-          hx-swap="innerHTML">&larr; Previous</button>
+          hx-swap="innerHTML">&larr; Trước</button>
   {% endif %}
   <span class="muted">
-    Page {{ listing.page }} of
+    Trang {{ listing.page }}/
     {{ ((listing.total + listing.page_size - 1) // listing.page_size) }}
   </span>
   {% if listing.next_url %}
   <button type="button" class="tab"
           hx-get="{{ listing.next_url }}" hx-target="#tab-content"
-          hx-swap="innerHTML">Next &rarr;</button>
+          hx-swap="innerHTML">Tiếp &rarr;</button>
   {% endif %}
 </div>
 {% endif %}

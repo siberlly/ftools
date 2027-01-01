@@ -1,0 +1,21 @@
+.log-reader { border: 1px solid #cddbe1; border-radius: 10px; padding: 14px; background: #fff; min-width: 0; color: #172f40; }
+.log-reader-heading,.log-reader-toolbar,.log-reader-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.log-reader-heading { justify-content: space-between; }
+.log-reader-toolbar input[type=search] { flex: 1 1 220px; min-width: 150px; }
+.log-reader-toolbar input[type=number] { width: 110px; }
+.log-reader-toolbar input { padding: 9px; border: 1px solid #bccfd8; border-radius: 6px; }
+.log-reader-viewport { max-height: 60vh; overflow: auto; border: 1px solid #d7e2e8; background: #f8fafc; position: relative; }
+.log-reader-table { border-collapse: collapse; table-layout: auto; width: 100%; font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.log-reader-table td { padding: 3px 10px; border-bottom: 1px solid #edf1f5; vertical-align: top; }
+.log-reader-table .log-reader-number { position: sticky; left: 0; z-index: 1; width: 7ch; min-width: 7ch; white-space: nowrap; word-break: normal; overflow-wrap: normal; text-align: right; color: #627787; background: #edf3f6; user-select: none; }
+.log-reader-content { white-space: pre; }
+.log-reader-wrap .log-reader-content { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 260px; }
+.log-reader-cited td { background: #fff1bd; border-top: 1px solid #d0a020; border-bottom: 1px solid #d0a020; }
+.log-reader mark { background: #ffe08a; color: #172f40; }
+.log-reader-footer { margin-top: 10px; }
+.log-reader-source { overflow-wrap: anywhere; }
+.log-reader-expanded { position: fixed; inset: 18px; z-index: 2000; overflow: auto; box-shadow: 0 0 0 30px #122c42bb; }
+.log-reader-expanded .log-reader-viewport { max-height: calc(100vh - 255px); }
+.live-ref-chip { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.live-evidence-actions { margin-top: 10px; }
+@media(max-width: 700px) { .log-reader-expanded { inset: 5px; padding: 9px; } .log-reader-toolbar input[type=search] { flex-basis: 100%; } }

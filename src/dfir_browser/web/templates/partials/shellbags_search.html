@@ -6,7 +6,7 @@
 {% if result["items"] %}
 <div class="table-wrap">
   <table class="listing compact">
-    <thead><tr><th>Path</th><th>Kind</th><th>Last write (UTC)</th><th>User</th><th></th></tr></thead>
+    <thead><tr><th>Đường dẫn</th><th>Loại</th><th>Ghi lần cuối (UTC)</th><th>Người dùng</th><th></th></tr></thead>
     <tbody>
       {% for item in result["items"] %}
       <tr>
@@ -16,7 +16,7 @@
         <td class="small-note">{{ item.user_sid or "" }}</td>
         <td><button type="button" class="link"
                     hx-get="/shellbags/nodes/{{ item.node_id }}"
-                    hx-target="#shellbags-detail" hx-swap="innerHTML">Inspect</button></td>
+                    hx-target="#shellbags-detail" hx-swap="innerHTML">Xem chi tiết</button></td>
       </tr>
       {% endfor %}
     </tbody>

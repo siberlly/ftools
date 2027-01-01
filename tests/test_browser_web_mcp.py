@@ -61,7 +61,7 @@ def test_browser_tab_lists_artifacts(env):
     response = client.get(f"/evidence/{EVIDENCE}/browser")
     assert response.status_code == 200
     body = response.text
-    assert "Browser artifacts" in body
+    assert "Artifact trình duyệt" in body
     assert "WebCacheV01.dat" in body
     assert WEB_CACHE_PATH in body
     assert "browser-status-" in body
@@ -173,7 +173,7 @@ def test_detail_and_correlation_views(env):
     target = next(i for i in downloads.items if i["filename"] == "SysInternals.exe")
     detail = client.get(f"/browser/records/download/{target['download_id']}")
     assert detail.status_code == 200
-    assert "untrusted evidence data" in detail.text
+    assert "dữ liệu bằng chứng không đáng tin cậy" in detail.text
     correlate = client.get(
         f"/evidence/{EVIDENCE}/browser/downloads/{target['download_id']}/correlate"
     )
@@ -195,7 +195,7 @@ def test_summary_view(env):
     _index_chromium(services, record)
     response = client.get(f"/evidence/{EVIDENCE}/browser/summary")
     assert response.status_code == 200
-    assert "Activity summary" in response.text
+    assert "Tóm tắt hoạt động" in response.text
     assert "Exe/archive downloads" in response.text
 
 
@@ -206,6 +206,8 @@ def test_explorer_view(env):
     assert response.status_code == 200
     assert "browser-records" in response.text
     assert 'role="tablist"' in response.text
+    assert "browser-workspace-layout" in response.text
+    assert 'class="workspace-tab-main"' in response.text
 
 
 def test_web_rejects_bad_filters(env):
@@ -336,7 +338,7 @@ def test_search_all_view_and_mcp(env):
     _index_chromium(services, record)
     page = client.get(f"/evidence/{EVIDENCE}/browser/search?q=sysinternals")
     assert page.status_code == 200
-    assert "Downloads (" in page.text or "Downloads (1)" in page.text
+    assert "Tải xuống (" in page.text or "Tải xuống (1)" in page.text
     result = mcp_server.browser_search_all(EVIDENCE, query="sysinternals")
     assert result["total"] >= 2
     assert result["sections"]["downloads"]["total"] >= 1

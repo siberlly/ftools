@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .pcap_http import _derive_flows, collect_tcp_flows
 from .pcap_text import analyze_flows
 
-ARTIFACT_VERSION = 1
+ARTIFACT_VERSION = 2
 
 MAX_FILES = 2000
 MAX_IMAGES = 2000

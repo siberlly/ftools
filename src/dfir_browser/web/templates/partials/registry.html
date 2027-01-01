@@ -1,23 +1,21 @@
 {% set result = result %}
 <div class="registry-view">
   <div class="detail-head">
-    <h2>Registry hives</h2>
-    <span class="muted">{{ result.total }} candidates</span>
+    <h2>Hive Registry</h2>
+    <span class="muted">{{ result.total }} ứng viên</span>
   </div>
   <p class="muted small-note">
-    Registry hives are discovered from the filesystem index. Parsing is
-    read-only and offline. SAM and SECURITY are metadata-only: credential
-    material is never decrypted or extracted.
+    Hive Registry được phát hiện từ index hệ thống tệp. Phân tích chỉ đọc và offline. SAM và SECURITY chỉ có metadata: tài liệu thông tin xác thực không bao giờ bị giải mã hoặc trích xuất.
   </p>
   <div class="registry-toolbar">
     {% if include_deleted %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ record.evidence_id }}/registry?include_deleted=0"
-            hx-target="#tab-content" hx-swap="innerHTML">Hide deleted hives</button>
+            hx-target="#tab-content" hx-swap="innerHTML">Ẩn hive đã xóa</button>
     {% else %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ record.evidence_id }}/registry?include_deleted=1"
-            hx-target="#tab-content" hx-swap="innerHTML">Show deleted hives</button>
+            hx-target="#tab-content" hx-swap="innerHTML">Hiện hive đã xóa</button>
     {% endif %}
   </div>
 
@@ -26,9 +24,9 @@
     <table class="listing compact">
       <thead>
         <tr>
-          <th>Hive</th><th>Type</th><th>Profile</th><th>Evidence path</th>
-          <th class="num">Size</th><th class="num">MFT</th><th>State</th>
-          <th>Index</th><th>Actions</th>
+          <th>Hive</th><th>Loại</th><th>Hồ sơ</th><th>Đường dẫn bằng chứng</th>
+          <th class="num">Kích thước</th><th class="num">MFT</th><th>Xác thực header</th>
+          <th>Trạng thái index</th><th>Dữ liệu index</th><th>Hành động</th>
         </tr>
       </thead>
       <tbody>
@@ -37,28 +35,39 @@
             {% if highlight is defined and highlight is not none and hive.entry_id == highlight %}id="registry-focus-row"{% endif %}>
           <td class="name">
             {{ hive.name }}
-            {% if hive.deleted %}<span class="badge deleted">deleted</span>{% endif %}
-            {% if hive.sensitive %}<span class="badge unalloc" title="Sensitive hive">sensitive</span>{% endif %}
-            {% if hive.dirty %}<span class="badge unalloc">dirty</span>{% endif %}
+            {% if hive.deleted %}<span class="badge deleted">đã xóa</span>{% endif %}
+            {% if hive.sensitive %}<span class="badge unalloc" title="Sensitive hive">nhạy cảm</span>{% endif %}
+            {% if hive.dirty %}<span class="badge unalloc">bẩn</span>{% endif %}
           </td>
           <td><span class="badge kind">{{ hive.hive_type }}</span></td>
           <td>{{ hive.owner or "" }}</td>
           <td class="name"><code>{{ hive.path }}</code></td>
           <td class="num">{{ hive.size|filesize }}</td>
           <td class="num">{{ hive.inode if hive.inode is not none else "" }}</td>
-          <td>
-            {% if hive.state %}
-            <span class="badge {% if hive.state == 'ready' %}ok{% elif hive.state == 'partial' %}unalloc{% elif hive.state in ('failed','interrupted') %}deleted{% else %}kind{% endif %}">{{ hive.state }}</span>
+          <td class="small-note">
+            {% if hive.validation_status == "valid_header" %}
+            <span class="badge ok" title="Chữ ký header và sequence của hive đã được xác thực; điều này không xác minh toàn bộ giá trị.">Header hợp lệ</span>
+            {% elif hive.validation_status == "invalid_header" %}
+            <span class="badge deleted">Header không hợp lệ</span>
             {% else %}
-            <span class="muted">not indexed</span>
+            <span class="badge kind" title="Header được xác thực khi hive được index; bước phát hiện ứng viên chỉ phân loại theo tên/đường dẫn.">Chưa xác thực header</span>
             {% endif %}
+          </td>
+          <td>
+            {% if hive.state == 'ready' %}<span class="badge ok">Sẵn sàng</span>
+            {% elif hive.state == 'partial' %}<span class="badge unalloc">Một phần</span>
+            {% elif hive.state == 'failed' %}<span class="badge deleted">Thất bại</span>
+            {% elif hive.state == 'running' %}<span class="badge kind">Đang chạy</span>
+            {% elif hive.state == 'queued' %}<span class="badge kind">Đang chờ</span>
+            {% elif hive.state == 'interrupted' %}<span class="badge deleted">Bị gián đoạn</span>
+            {% else %}<span class="muted">Chưa index</span>{% endif %}
           </td>
           <td class="small-note">
             {% if hive.state in ('ready','partial') %}
-              {{ hive.key_count }} keys / {{ hive.value_count }} values
-              {% if hive.amcache_count %}<br>{{ hive.amcache_count }} Amcache records{% endif %}
-            {% elif hive.signature_status %}
-              {{ hive.signature_status }}
+              {{ hive.key_count }} key / {{ hive.value_count }} giá trị
+              {% if hive.amcache_count %}<br>{{ hive.amcache_count }} bản ghi Amcache{% endif %}
+            {% else %}
+              <span class="muted">Chưa index</span>
             {% endif %}
           </td>
           <td class="nowrap">
@@ -66,26 +75,26 @@
               {% if hive.state in ('ready','partial') and hive.hive_id %}
               <button type="button" class="link"
                       hx-get="/registry/hives/{{ hive.hive_id }}"
-                      hx-target="#tab-content" hx-swap="innerHTML">Open</button>
+                      hx-target="#tab-content" hx-swap="innerHTML">Mở</button>
               {% endif %}
               {% if hive.state in ('ready','partial') and hive.hive_id %}
               <form hx-post="/evidence/{{ record.evidence_id }}/registry/{{ hive.entry_id }}/index"
                     hx-target="#hive-status-{{ hive.entry_id }}" hx-swap="innerHTML"
-                    hx-confirm="Rebuild the registry index for {{ hive.name }}? The working copy will be re-extracted if needed.">
+                    hx-confirm="Xây dựng lại index registry cho {{ hive.name }}? Bản sao làm việc sẽ được trích xuất lại nếu cần.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="rebuild" value="1">
-                <button type="submit" class="link">Rebuild</button>
+                <button type="submit" class="link">Xây dựng lại</button>
               </form>
               {% else %}
               <form hx-post="/evidence/{{ record.evidence_id }}/registry/{{ hive.entry_id }}/index"
                     hx-target="#hive-status-{{ hive.entry_id }}" hx-swap="innerHTML">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="rebuild" value="0">
-                <button type="submit" class="link">Build index</button>
+                <button type="submit" class="link">Xây dựng index</button>
               </form>
               {% endif %}
               <button type="button" class="link" data-reveal-entry="{{ hive.entry_id }}"
-                      title="Reveal this hive in the filesystem tree">Reveal in tree</button>
+                      title="Hiển thị hive này trong cây hệ thống tệp">Hiển thị trong cây</button>
             </div>
             <div id="hive-status-{{ hive.entry_id }}" class="registry-status-slot"></div>
           </td>
@@ -95,6 +104,6 @@
     </table>
   </div>
   {% else %}
-  <p class="muted">No registry hives were found in this evidence.</p>
+  <p class="muted">Không tìm thấy hive Registry nào trong bằng chứng này.</p>
   {% endif %}
 </div>

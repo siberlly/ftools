@@ -1,60 +1,86 @@
-{% set tree_root_label = record.layout.details.volume_name or "Evidence volume" %}
+{% set tree_root_label = record.layout.details.volume_name or "Volume bằng chứng" %}
+{% set tree_filesystem = record.layout.filesystem or "Hệ thống tệp không rõ" %}
+{% if record.layout.scope == "logical" %}
+  {% set tree_root_kind = "Ảnh logic AD1" %}
+{% elif record.layout.scope == "partition" %}
+  {% set tree_root_slot = record.layout.details.get("partition_slot") %}
+  {% set tree_root_kind = tree_filesystem ~ " · partition" ~ (" slot " ~ tree_root_slot if tree_root_slot is not none else "") %}
+{% else %}
+  {% set tree_root_kind = tree_filesystem ~ " volume" %}
+{% endif %}
 <div class="tree-explorer"
      data-evidence-id="{{ record.evidence_id }}"
      data-include-deleted="{{ '1' if include_deleted else '0' }}"
      data-directories-only="{{ '1' if directories_only else '0' }}"
      data-selected-id="{% if selected and selected.entry_id is defined %}{{ selected.entry_id }}{% endif %}"
      data-root-label="{{ tree_root_label }}">
-  <div class="tree-toolbar" role="toolbar" aria-label="Tree controls">
-    <div class="toolbar-group" aria-label="Tree navigation">
+  <div class="tree-toolbar" role="toolbar" aria-label="Điều khiển cây">
+    <div class="toolbar-group" aria-label="Điều hướng cây">
       <button type="button" class="tree-btn" data-tree-action="toggle-sidebar"
               aria-controls="tree-pane" aria-expanded="true"
-              title="Show or hide the tree panel">Tree</button>
+              title="Hiện/ẩn bảng cây">Cây</button>
       <label class="tree-filter">
-        <span class="tree-filter-label">Filter tree</span>
+        <span class="tree-filter-label">Lọc cây</span>
         <input type="search" data-tree-filter maxlength="128"
-               placeholder="Filter loaded nodes" autocomplete="off"
-               aria-label="Filter tree nodes already loaded">
+               placeholder="Lọc các nút đã tải" autocomplete="off"
+               aria-label="Lọc các nút đã tải trong cây">
       </label>
       <button type="button" class="tree-btn" data-tree-action="collapse-all">
-        Collapse all
+        Thu gọn tất cả
       </button>
       <button type="button" class="tree-btn" data-tree-action="root">
-        Go to root
+        Về gốc
       </button>
     </div>
-    <div class="toolbar-group toolbar-options" aria-label="Tree filters">
+    <div class="toolbar-group toolbar-options" aria-label="Bộ lọc cây">
+      <button type="button" class="tree-btn" data-tree-action="expand-workspace"
+              aria-pressed="false">Mở rộng vùng duyệt</button>
       <label class="tree-toggle">
         <input type="checkbox" data-tree-toggle="include-deleted"
                {% if include_deleted %}checked{% endif %}>
-        Show deleted entries
+        Hiện mục đã xóa
       </label>
       <label class="tree-toggle">
         <input type="checkbox" data-tree-toggle="directories-only"
                {% if directories_only %}checked{% endif %}>
-        Directories only
+        Chỉ thư mục
       </label>
     </div>
   </div>
 
+  <form class="tree-path-bar" data-tree-path-form autocomplete="off">
+    <label for="tree-path-{{ record.evidence_id }}">Đường dẫn trong chứng cứ</label>
+    <div class="tree-path-controls">
+      <input id="tree-path-{{ record.evidence_id }}" data-tree-path-input type="text"
+             value="/" placeholder="/Windows/System32/" spellcheck="false"
+             maxlength="4096" role="combobox" aria-autocomplete="list" aria-expanded="false"
+             aria-controls="tree-path-options-{{ record.evidence_id }}"
+             aria-describedby="tree-path-help-{{ record.evidence_id }}">
+      <button type="submit" class="tree-btn">Đi tới</button>
+    </div>
+    <span id="tree-path-help-{{ record.evidence_id }}" class="tree-path-help">Từ gốc phân vùng đang xem · Tab hoàn thành tên · Tab tiếp để chọn · Enter mở · Esc đóng gợi ý</span>
+    <div id="tree-path-options-{{ record.evidence_id }}" class="tree-path-options"
+         data-tree-path-options role="listbox" aria-label="Đường dẫn gợi ý" hidden></div>
+    <span class="tree-path-status" data-tree-path-status role="status" aria-live="polite"></span>
+  </form>
   <div class="tree-breadcrumb" data-tree-breadcrumb aria-live="polite">
-    <span class="muted">Select a node to see its path.</span>
+    <span class="muted">Chọn một nút để xem đường dẫn.</span>
   </div>
 
   <div class="tree-split" data-tree-split>
     <div class="tree-pane" id="tree-pane">
       <div class="tree-pane-head">
         <span class="tree-root-title">{{ tree_root_label }}</span>
-        <span class="tree-root-kind">NTFS volume</span>
+        <span class="tree-root-kind">{{ tree_root_kind }}</span>
       </div>
       <div class="tree-scroll" data-tree-scroll>
-        <div class="tree" role="tree" aria-label="Evidence filesystem tree"
+        <div class="tree" role="tree" aria-label="Cây hệ thống tệp bằng chứng"
              data-tree-root="1" aria-multiselectable="false">
           <div class="tree-node tree-root" role="treeitem"
                data-entry-id="0" data-has-children="1" data-entry-type="directory"
                data-load-url="/evidence/{{ record.evidence_id }}/tree/children?parent_id=0&amp;include_deleted={{ '1' if include_deleted else '0' }}&amp;directories_only={{ '1' if directories_only else '0' }}"
                aria-expanded="true" aria-level="1"
-               aria-label="{{ tree_root_label }}, volume root">
+               aria-label="{{ tree_root_label }}, gốc bằng chứng">
             <div class="tree-row" data-tree-row>
               <button type="button" class="tree-chevron" data-tree-chevron
                       aria-label="Collapse {{ tree_root_label }}" tabindex="-1">
@@ -68,12 +94,12 @@
               </span>
               <span class="tree-name" data-tree-name title="{{ tree_root_label }}">{{ tree_root_label }}</span>
               <span class="tree-badges">
-                <span class="badge ok">allocated</span>
+                <span class="badge ok">đã cấp phát</span>
                 <span class="badge kind">volume</span>
               </span>
             </div>
             <div class="tree-group" role="group" data-tree-group aria-busy="true">
-              <div class="tree-loading">Loading root entries…</div>
+              <div class="tree-loading">Đang tải mục gốc…</div>
             </div>
           </div>
         </div>
@@ -81,18 +107,15 @@
     </div>
 
     <div class="tree-resizer" data-tree-resizer role="separator"
-         aria-orientation="vertical" aria-label="Resize tree panel"
+         aria-orientation="vertical" aria-label="Đổi kích thước bảng cây"
          aria-controls="tree-pane" aria-valuemin="240" aria-valuemax="960"
          aria-valuenow="340" tabindex="0"></div>
 
     <div class="tree-detail" id="tree-detail" aria-live="polite">
       <div class="tree-placeholder">
-        <h3>Evidence browser</h3>
+        <h3>Trình duyệt bằng chứng</h3>
         <p class="muted">
-          Expand a directory to load its direct children from the SQLite index.
-          Selecting a directory shows its children; selecting a file shows
-          metadata and the extract form. All names and paths are untrusted
-          evidence data.
+          Chọn thư mục bên trái để xem nội dung. Chọn tệp để xem thông tin, xem trước hoặc trích xuất.
         </p>
       </div>
     </div>

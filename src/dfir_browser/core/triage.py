@@ -15,6 +15,7 @@ from .errors import DFIRError
 from .filesystem import FilesystemService
 from .indexer import FilesystemIndexer
 from .index_models import EntryNotFoundError
+from .job_locks import JobLocks, recover_inactive_jobs
 from .policy import SecurityPolicy
 from .triage_analyzers import (
     AnalyzerDeadline,
@@ -72,7 +73,13 @@ class FileTriageService:
             thread_name_prefix="dfir-triage",
         )
         self.store.ensure_schema()
-        interrupted = self.store.recover_interrupted()
+        self.job_locks = JobLocks(settings.var_dir, "triage")
+        interrupted = recover_inactive_jobs(
+            self.store.list_active_jobs(),
+            self.job_locks,
+            self.store.mark_interrupted_job,
+            "process restarted before triage finished",
+        )
         if interrupted:
             logger.warning(
                 "marked %s triage job(s) interrupted after restart", interrupted
@@ -112,8 +119,15 @@ class FileTriageService:
                     code="triage_queue_full",
                     details={"limit": limit},
                 )
+            job_id = new_job_id()
+            lock_fd = self.job_locks.try_acquire(job_id)
+            if lock_fd is None:
+                raise TriageQueueFullError(
+                    "could not acquire triage job lock; retry",
+                    code="triage_lock_unavailable",
+                )
             job = TriageJob(
-                job_id=new_job_id(),
+                job_id=job_id,
                 evidence_id=record.evidence_id,
                 entry_id=entry.id,
                 inode=entry.inode,
@@ -123,21 +137,27 @@ class FileTriageService:
                 phase="queued",
                 created_at=utc_now_iso(),
             )
-            self.store.create_job(job)
-            deadline = time.monotonic() + float(self.settings.triage_job_timeout)
-            future = self._executor.submit(
-                self._run_job,
-                job.job_id,
-                record.evidence_id,
-                entry.id,
-                case_id,
-                bool(force),
-                deadline,
-            )
-            self._futures[job.job_id] = future
-            future.add_done_callback(
-                lambda _future, job_id=job.job_id: self._forget(job_id)
-            )
+            try:
+                self.store.create_job(job)
+                deadline = time.monotonic() + float(self.settings.triage_job_timeout)
+                future = self._executor.submit(
+                    self._run_job,
+                    job.job_id,
+                    record.evidence_id,
+                    entry.id,
+                    case_id,
+                    bool(force),
+                    deadline,
+                )
+                self._futures[job.job_id] = future
+                future.add_done_callback(
+                    lambda _future, key=job.job_id, fd=lock_fd: self._finish_job(
+                        key, fd
+                    )
+                )
+            except Exception:
+                self.job_locks.release(lock_fd)
+                raise
         self.audit.event(
             "triage_start",
             evidence_id=record.evidence_id,
@@ -156,6 +176,10 @@ class FileTriageService:
     def _forget(self, job_id: str) -> None:
         with self._lock:
             self._futures.pop(job_id, None)
+
+    def _finish_job(self, job_id: str, lock_fd: int) -> None:
+        self._forget(job_id)
+        self.job_locks.release(lock_fd)
 
     def get_job(self, job_id: str) -> TriageJob:
         return self.store.get_job(job_id)
@@ -194,7 +218,7 @@ class FileTriageService:
             query=(query or "").strip() or None,
         )
 
-    def result(self, job_id: str, *, findings_limit: int = MAX_FINDINGS_RETURNED) -> dict[str, Any]:
+    def result(self, job_id: str, *, findings_limit: int | None = MAX_FINDINGS_RETURNED) -> dict[str, Any]:
         job = self.store.get_job(job_id)
         source = job.cached_from_job_id or job.job_id
         findings = self.store.findings(source)
@@ -560,6 +584,24 @@ class FileTriageService:
             return None, "cached copy was not readable; re-extracted"
         if data.get("size") is not None and int(data["size"]) != stat_result.st_size:
             return None, "cached copy size changed; re-extracted"
+        stored_stat = data.get("working_copy_stat") or {}
+        fingerprint_matches = (
+            int(stored_stat.get("size", -1)) == stat_result.st_size
+            and int(stored_stat.get("mtime_ns", -1)) == stat_result.st_mtime_ns
+            and int(stored_stat.get("ctime_ns", -1)) == stat_result.st_ctime_ns
+        )
+        if not fingerprint_matches:
+            import hashlib
+
+            digest = hashlib.sha256()
+            try:
+                with open(resolved, "rb") as handle:
+                    for block in iter(lambda: handle.read(1024 * 1024), b""):
+                        digest.update(block)
+            except OSError:
+                return None, "cached copy was not readable; re-extracted"
+            if digest.hexdigest() != previous.sha256:
+                return None, "cached copy content changed; re-extracted"
         return resolved, "reused the existing extraction copy"
 
     def _strings_phase(

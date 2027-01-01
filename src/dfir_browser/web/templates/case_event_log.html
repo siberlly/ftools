@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}EVTX · {{ item.name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="/?case_id={{ case_id }}#case-files">← Tệp đính kèm</a>
+<header class="page-header"><div><h1>Trình đọc Windows Event Log</h1><p class="page-summary">{{ item.name }} · {{ item.size|filesize }}</p></div></header>
+<div id="tab-content" data-evtx-initial-record="{{ request.query_params.get('record_id', '') }}">
+  {% if log and log.status in ('ready','partial') %}
+    {% include "partials/evtx_explorer.html" %}
+  {% elif log %}
+    {% include "partials/evtx_status.html" %}
+  {% else %}
+  <section class="card">
+    <h2>Đọc các sự kiện trong EVTX</h2>
+    <p>Lập chỉ mục để lọc Event ID, thời gian, máy tính và nội dung; mở chi tiết hoặc XML gốc của từng bản ghi.</p>
+    <p class="small-note muted">SHA-256: <code>{{ item.sha256 }}</code></p>
+    <form method="post" action="/cases/{{ case_id }}/files/{{ item.id }}/events/index"
+          hx-post="/cases/{{ case_id }}/files/{{ item.id }}/events/index" hx-target="#tab-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="tree-btn">Lập chỉ mục &amp; đọc sự kiện</button>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

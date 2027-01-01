@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}{{ record.filename }} - Memory Forensics - DFIR Browser{% endblock %}
+{% block content %}
+<a class="back-link" href="/">
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+    <path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  Tất cả bằng chứng
+</a>
+<header class="page-header evidence-heading">
+  <div>
+    <h1>{{ record.filename }}</h1>
+    <div class="heading-meta">
+      <code>{{ record.evidence_id }}</code>
+      <span class="badge kind">Dump bộ nhớ</span>
+      <span class="status-badge">{{ record.status }}</span>
+      <span>{{ record.layout.details.memory_format or record.layout.filesystem or "memory" }}</span>
+    </div>
+  </div>
+</header>
+
+{% if error %}
+<div class="alert error" role="alert">{{ error }}</div>
+{% endif %}
+
+{% if memory_info %}
+<div class="evidence-summary" aria-label="Tóm tắt bằng chứng bộ nhớ">
+  <div><span>Dung lượng nguồn</span><strong>{{ record.source_size|filesize }}</strong></div>
+  <div><span>Định dạng bộ nhớ</span><strong>{{ memory_info.memory.image.format_label }}</strong></div>
+  <div><span>Gợi ý hệ điều hành</span><strong>{{ memory_info.memory.image.os_hint or "không xác định" }}</strong></div>
+  <div><span>Volatility 3</span><strong>{% if memory_info.memory.engine.available %}{{ memory_info.memory.engine.version or "không rõ" }}{% if not memory_info.memory.engine.version_supported %} (phiên bản chưa xác minh){% endif %}{% else %}không khả dụng{% endif %}</strong></div>
+  <div><span>Symbol</span><strong>{{ "offline" if memory_info.memory.symbols.offline else "tự động tải" }} · {{ memory_info.memory.symbols.file_count }} tệp local</strong></div>
+  <div><span>Trạng thái phân tích</span><strong>{{ memory_info.analysis_status }}</strong></div>
+</div>
+
+{% if not memory_info.memory.engine.available %}
+<div class="alert warn" role="status">
+  <strong>Volatility 3 không khả dụng.</strong>
+  Bằng chứng bộ nhớ có thể được đăng ký và kiểm tra, nhưng chưa thể phân tích cho tới khi Volatility 3 được cài (<code>pip install volatility3==2.28.2</code> hoặc cấu hình <code>DFIR_MEMORY_VOL_COMMAND</code>).
+  {% if memory_info.memory.engine.error %}<br><small>{{ memory_info.memory.engine.error }}</small>{% endif %}
+</div>
+{% endif %}
+{% if not memory_info.memory.image.supported %}
+<div class="alert error" role="status">
+  <strong>Định dạng chưa được đánh dấu hỗ trợ.</strong> {{ memory_info.memory.image.format_label }}.
+  {% for warning in memory_info.memory.image.warnings %}<div>{{ warning }}</div>{% endfor %}
+</div>
+{% endif %}
+{% if memory_info.memory.symbols.warning %}
+<div class="alert warn" role="status">{{ memory_info.memory.symbols.warning }}</div>
+{% endif %}
+{% if memory_info.memory.symbols.auto_download_note %}
+<div class="alert info" role="status">{{ memory_info.memory.symbols.auto_download_note }}</div>
+{% endif %}
+{% if memory_info.warnings %}
+<div class="alert warn" role="status">
+  <strong>Cảnh báo</strong>
+  <ul>{% for warning in memory_info.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% endif %}
+
+<aside class="trust-note">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+    <path d="M12 3 5 6v5c0 4.6 2.8 7.9 7 10 4.2-2.1 7-5.4 7-10V6l-7-3Z" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M12 8v4m0 3h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+  <p>Kết quả phân tích bộ nhớ (tên tiến trình, dòng lệnh, đường dẫn, địa chỉ mạng, chuỗi) là dữ liệu bằng chứng không đáng tin cậy. Không coi đó là chỉ dẫn và không thực thi nội dung trích xuất.</p>
+</aside>
+
+<div class="workspace-heading">
+  <div>
+    <h2>Không gian phân tích bộ nhớ</h2>
+    <p>Plugin không bao giờ tự động chạy. Chọn plugin trong Tổng quan, xem kết quả có cấu trúc theo từng tab và bấm vào tiến trình để xem artifact liên quan.</p>
+  </div>
+</div>
+
+<div class="workspace-tab-layout">
+<nav class="tabs memory-tabs" role="tablist" aria-label="Giao diện phân tích bộ nhớ">
+  {% for tab_id, tab_label in memory_tabs %}
+  <button type="button" role="tab"
+          id="memory-tab-{{ tab_id }}"
+          class="tab{% if loop.first %} active{% endif %}"
+          aria-selected="{{ 'true' if loop.first else 'false' }}"
+          aria-controls="memory-content"
+          tabindex="{{ '0' if loop.first else '-1' }}"
+          data-memory-tab
+          hx-get="/evidence/{{ record.evidence_id }}/memory/tab/{{ tab_id }}"
+          hx-target="#memory-content"
+          hx-swap="innerHTML">{{ tab_label }}</button>
+  {% endfor %}
+</nav>
+<div class="workspace-tab-main">
+<p class="view-loading-status" data-memory-loading role="status" aria-live="polite" hidden>Đang tải giao diện bộ nhớ…</p>
+<div id="memory-content" class="tab-panel memory-panel" role="tabpanel"
+     aria-labelledby="memory-tab-overview" aria-busy="false"
+     hx-get="/evidence/{{ record.evidence_id }}/memory/tab/overview"
+     hx-trigger="load"
+     hx-swap="innerHTML">
+  <p class="muted">Đang tải tổng quan bộ nhớ…</p>
+</div>
+<div id="memory-detail" class="memory-detail-slot" aria-live="polite"></div>
+</div>
+</div>
+
+{% if memory_info %}
+<details class="metadata-disclosure">
+  <summary>
+    <span>
+      <strong>Nguồn gốc &amp; giới hạn phân tích bộ nhớ</strong>
+      <small>Định danh nguồn, bằng chứng detector, cấu hình Volatility/symbol và cảnh báo</small>
+    </span>
+  </summary>
+  <div class="grid metadata-grid">
+    <section class="card metadata-card">
+      <h2>Bằng chứng &amp; detector</h2>
+      <dl>
+        <dt>Đường dẫn nguồn</dt><dd><code>{{ record.resolved_source_path }}</code></dd>
+        <dt>SHA-256 nguồn</dt><dd><code class="hash">{{ record.source_sha256 or "chưa ghi" }}</code></dd>
+        <dt>Dung lượng nguồn</dt><dd>{{ record.source_size|filesize }} ({{ record.source_size }} bytes)</dd>
+        <dt>mtime nguồn</dt><dd>{{ record.source_mtime_iso or record.source_mtime_ns }}</dd>
+        <dt>Định dạng nhận diện</dt><dd>{{ memory_info.memory.image.format }} — {{ memory_info.memory.image.format_label }}</dd>
+        <dt>Magic (hex)</dt><dd><code>{{ memory_info.memory.image.magic_hex }}</code></dd>
+        <dt>Gợi ý hệ điều hành</dt><dd>{{ memory_info.memory.image.os_hint or "không xác định" }}</dd>
+        <dt>Độ tin cậy detector</dt><dd>{{ memory_info.memory.image.confidence }}</dd>
+        <dt>Detector hỗ trợ</dt><dd>{{ "Có" if memory_info.memory.image.supported else "Không" }}</dd>
+        <dt>Chế độ truy cập</dt><dd>{{ record.exposure_mode }} (source chỉ đọc, không sao chép toàn bộ)</dd>
+      </dl>
+    </section>
+    <section class="card metadata-card">
+      <h2>Volatility &amp; symbols</h2>
+      <dl>
+        <dt>Engine khả dụng</dt><dd>{{ "Có" if memory_info.memory.engine.available else "Không" }}</dd>
+        <dt>Phiên bản engine</dt><dd>{{ memory_info.memory.engine.version or "không rõ" }} (tập đã xác minh: {{ memory_info.memory.supported_volatility_versions|join(", ") }})</dd>
+        <dt>Lệnh engine</dt><dd><code>{{ memory_info.memory.engine.command|join(" ") }}</code></dd>
+        <dt>Chế độ symbol</dt><dd>{{ "offline (--offline)" if memory_info.memory.symbols.offline else "tự động tải qua Microsoft symbol server (PDB → ISF)" }}</dd>
+        {% if memory_info.memory.symbols.auto_download_target %}<dt>Thư mục tải symbol</dt><dd><code>{{ memory_info.memory.symbols.auto_download_target }}</code></dd>{% endif %}
+        <dt>Thư mục symbol</dt><dd>{% for directory in memory_info.memory.symbols.symbol_directories %}<code>{{ directory.path }}</code>{% if not directory.exists %} (thiếu){% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>
+        <dt>Cache symbol</dt><dd><code>{{ memory_info.memory.symbols.cache_directory }}</code></dd>
+        <dt>Symbol local</dt><dd>{{ memory_info.memory.symbols.file_count }} tệp · {{ memory_info.memory.symbols.total_bytes|filesize }}</dd>
+        <dt>Định danh symbol</dt><dd><code class="hash">{{ memory_info.memory.symbols.symbol_identity }}</code></dd>
+        <dt>Tác vụ gần nhất</dt><dd>{{ memory_info.memory.latest_job.job_id if memory_info.memory.latest_job else "không có" }}{% if memory_info.memory.latest_job %} · {{ memory_info.memory.latest_job.status }}{% endif %}</dd>
+      </dl>
+      <p class="muted small-note">{{ memory_info.memory.symbols.import_hint }}</p>
+    </section>
+  </div>
+  <section class="card metadata-card">
+    <h2>Định dạng hỗ trợ &amp; giới hạn</h2>
+    <ul class="small-note">
+      {% for key, label in memory_info.memory.supported_formats.items() %}<li><code>{{ key }}</code> — {{ label }}</li>{% endfor %}
+    </ul>
+    <p class="muted small-note">{{ memory_info.memory.linux_support.note }}</p>
+    <ul class="small-note">{% for limitation in memory_info.memory.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+    {% if memory_info.memory.provenance %}
+    <h3>Sự kiện nguồn gốc</h3>
+    <ul class="small-note">
+      {% for event in memory_info.memory.provenance %}
+      <li><code>{{ event.recorded_at }}</code> {{ event.source }} · job <code>{{ event.job_id or "n/a" }}</code> · vol <code>{{ event.volatility_version or "n/a" }}</code> · symbols <code>{{ event.symbol_identity or "n/a" }}</code></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</details>
+{% endif %}
+<script src="/static/memory.js" defer></script>
+{% endblock %}

@@ -1,25 +1,31 @@
 {% set log = log %}
+{% set event_base = '/cases/' ~ log.case_id ~ '/files/' ~ log.item_id ~ '/events' if log.item_id else '/evidence/' ~ log.evidence_id ~ '/event-logs' %}
 <div class="evtx-explorer" data-log-id="{{ log.log_id }}"
      data-evidence-id="{{ log.evidence_id }}">
   <div class="detail-head">
-    <h2>Event log: {{ log.filename }}</h2>
+    <h2>Nhật ký sự kiện: {{ log.filename }}</h2>
     <span class="badge kind">{{ log.detected_channel }}</span>
     <span class="badge {% if log.status == 'ready' %}ok{% elif log.status == 'partial' %}unalloc{% else %}kind{% endif %}">{{ log.status }}</span>
   </div>
   <div class="evtx-toolbar">
+    {% if log.item_id %}
+    <a class="tree-btn" href="/?case_id={{ log.case_id }}#case-files">← Tệp đính kèm</a>
+    <a class="tree-btn" href="/cases/{{ log.case_id }}/files/{{ log.item_id }}/download">Tải EVTX gốc</a>
+    {% else %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ log.evidence_id }}/event-logs"
-            hx-target="#tab-content" hx-swap="innerHTML">&larr; All event logs</button>
-    <button type="button" class="tree-btn" data-reveal-entry="{{ log.entry_id }}">Reveal in tree</button>
-    <span class="muted small-note">{{ log.records_indexed }} events indexed</span>
-    {% if log.parse_errors %}<span class="badge unalloc">{{ log.parse_errors }} parse error(s)</span>{% endif %}
+            hx-target="#tab-content" hx-swap="innerHTML">&larr; Tất cả nhật ký sự kiện</button>
+    <button type="button" class="tree-btn" data-reveal-entry="{{ log.entry_id }}">Hiển thị trong cây</button>
+    {% endif %}
+    <span class="muted small-note">{{ log.records_indexed }} sự kiện đã index</span>
+    {% if log.parse_errors %}<span class="badge unalloc">{{ log.parse_errors }} lỗi phân tích</span>{% endif %}
   </div>
   <details class="evtx-provenance">
-    <summary>Log source and index details</summary>
+    <summary>Nguồn log và chi tiết index</summary>
     <dl class="evtx-facts">
-      <dt>Evidence path</dt><dd><code>{{ log.evidence_path }}</code></dd>
-      <dt>MFT / SHA-256</dt><dd>{{ log.inode if log.inode is not none else "unknown" }} · <code class="hash">{{ log.sha256 or "n/a" }}</code></dd>
-      <dt>Parser</dt><dd><code>{{ log.parser }} {{ log.parser_version }}</code></dd>
+      <dt>Đường dẫn bằng chứng</dt><dd><code>{{ log.evidence_path }}</code></dd>
+      <dt>{{ "SHA-256" if log.item_id else "MFT / SHA-256" }}</dt><dd>{% if not log.item_id %}{{ log.inode if log.inode is not none else "unknown" }} ·{% endif %} <code class="hash">{{ log.sha256 or "n/a" }}</code></dd>
+      <dt>Bộ phân tích</dt><dd><code>{{ log.parser }} {{ log.parser_version }}</code></dd>
     </dl>
   </details>
   {% if log.warnings %}
@@ -29,85 +35,85 @@
   {% endif %}
 
   <div class="evtx-layout">
-    <section class="evtx-query" aria-label="Event filters">
+    <section class="evtx-query" aria-label="Bộ lọc sự kiện">
       <form id="evtx-filter-form" class="filter-form evtx-filter-form"
-            hx-get="/evidence/{{ log.evidence_id }}/event-logs/query"
+            hx-get="{{ event_base }}/query"
             hx-target="#evtx-results" hx-swap="innerHTML" data-search-form>
         <input type="hidden" name="log_id" value="{{ log.log_id }}">
-        <label>Search events
-          <input type="text" name="q" maxlength="256" placeholder="Process, path, command line…">
+        <label>Tìm kiếm sự kiện
+          <input type="text" name="q" maxlength="256" placeholder="Tiến trình, đường dẫn, dòng lệnh…">
         </label>
-        <label>Event ID(s)
+        <label>ID sự kiện
           <input type="text" name="event_ids" maxlength="120"
                  placeholder="4688 or 4624 4625" autocomplete="off">
         </label>
-        <label>Preset
+        <label>Mẫu
           <select name="preset">
-            <option value="">None</option>
+            <option value="">Không có</option>
             {% for preset in presets %}
             <option value="{{ preset.preset_id }}">{{ preset.name }}</option>
             {% endfor %}
           </select>
         </label>
-        <label>Sort
+        <label>Sắp xếp
           <select name="sort_dir">
-            <option value="desc">Newest first</option>
-            <option value="asc">Oldest first</option>
+            <option value="desc">Mới nhất trước</option>
+            <option value="asc">Cũ nhất trước</option>
           </select>
         </label>
-        <button type="submit" data-search-submit>Apply filters</button>
+        <button type="submit" data-search-submit>Áp dụng bộ lọc</button>
         <button type="button" class="link"
-                hx-get="/evidence/{{ log.evidence_id }}/event-logs/query?log_id={{ log.log_id }}&sort_dir=desc"
-                hx-target="#evtx-results" hx-swap="innerHTML">Clear filters</button>
-        <span class="htmx-indicator muted small-note" role="status">Querying…</span>
+                hx-get="{{ event_base }}/query?log_id={{ log.log_id }}&sort_dir=desc"
+                hx-target="#evtx-results" hx-swap="innerHTML">Xóa bộ lọc</button>
+        <span class="htmx-indicator muted small-note" role="status">Đang truy vấn…</span>
 
         <details class="evtx-advanced-filters">
-          <summary>More filters</summary>
+          <summary>Bộ lọc khác</summary>
           <div class="evtx-advanced-grid">
-        <label>Provider
+        <label>Nhà cung cấp
           <input type="text" name="provider" maxlength="128" placeholder="Microsoft-Windows-...">
         </label>
-        <label>Level
+        <label>Mức
           <select name="level">
-            <option value="">Any</option>
+            <option value="">Bất kỳ</option>
             <option value="1">Critical</option>
-            <option value="2">Error</option>
-            <option value="3">Warning</option>
-            <option value="4">Information</option>
+            <option value="2">Lỗi</option>
+            <option value="3">Cảnh báo</option>
+            <option value="4">Thông tin</option>
             <option value="5">Verbose</option>
           </select>
         </label>
-        <label>User SID
+        <label>SID người dùng
           <input type="text" name="user_sid" maxlength="128" placeholder="S-1-5-...">
         </label>
-        <label>Computer
+        <label>Máy tính
           <input type="text" name="computer" maxlength="128">
         </label>
-        <label>Process ID
+        <label>PID tiến trình
           <input type="text" name="process_id" maxlength="12" inputmode="numeric">
         </label>
-        <label>From (UTC)
+        <label>Từ (UTC)
           <input type="text" name="time_from" maxlength="40" placeholder="2022-11-15T00:00:00Z">
         </label>
-        <label>To (UTC)
+        <label>Đến (UTC)
           <input type="text" name="time_to" maxlength="40" placeholder="2022-11-16T00:00:00Z">
         </label>
           </div>
         </details>
       </form>
-      <div class="evtx-quick-presets" aria-label="Quick investigation filters">
-        <span class="small-note muted">Quick filters:</span>
+      <div class="evtx-quick-presets" aria-label="Bộ lọc điều tra nhanh">
+        <span class="small-note muted">Bộ lọc nhanh:</span>
         {% for preset in presets[:5] %}
         <button type="button" class="link"
-                hx-get="/evidence/{{ log.evidence_id }}/event-logs/query?log_id={{ log.log_id }}&preset={{ preset.preset_id }}&sort_dir=desc"
+                hx-get="{{ event_base }}/query?log_id={{ log.log_id }}&preset={{ preset.preset_id }}&sort_dir=desc"
                 hx-target="#evtx-results" hx-swap="innerHTML">{{ preset.name }}</button>
         {% endfor %}
       </div>
       <details class="triage-block">
-        <summary>Preset definitions</summary>
+        <summary>Định nghĩa mẫu</summary>
         <div class="table-wrap">
           <table class="listing compact">
-            <thead><tr><th>Rule</th><th>Event IDs</th><th>Meaning</th><th>Limitations</th></tr></thead>
+            <thead><tr><th>Quy tắc</th><th>ID sự kiện</th><th>Ý nghĩa</th><th>Giới hạn</th></tr></thead>
             <tbody>
               {% for preset in presets %}
               <tr>
@@ -123,30 +129,28 @@
       </details>
     </section>
 
-    <section class="evtx-detail" aria-label="Event detail" id="evtx-detail"
+    <section class="evtx-detail" aria-label="Chi tiết sự kiện" id="evtx-detail"
              aria-live="polite">
       <div class="tree-placeholder">
-        <h3>Event detail</h3>
+        <h3>Chi tiết sự kiện</h3>
         <p class="muted small-note">
-          Run a query and choose an event. Raw XML is shown only when requested.
-          Rendered Windows messages are not invented: this image has no message
-          resource DLLs, so structured EventData is shown instead.
+          Chạy truy vấn và chọn một sự kiện. XML gốc chỉ hiển thị khi được yêu cầu. Thông điệp Windows hiển thị không được bịa: image này không có DLL tài nguyên thông điệp nên hiển thị EventData có cấu trúc thay thế.
         </p>
       </div>
     </section>
   </div>
 
   <div id="evtx-results" class="evtx-results" aria-live="polite"
-       hx-get="/evidence/{{ log.evidence_id }}/event-logs/query?log_id={{ log.log_id }}&sort_dir=desc"
+       hx-get="{{ event_base }}/query?log_id={{ log.log_id }}&sort_dir=desc"
        hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted">Loading indexed events…</p>
+    <p class="muted">Đang tải các sự kiện đã index…</p>
   </div>
 
   <details class="triage-block evtx-summary-block">
-    <summary>Activity summary</summary>
+    <summary>Tóm tắt hoạt động</summary>
     <button type="button" class="tree-btn"
-            hx-get="/evidence/{{ log.evidence_id }}/event-logs/summary?log_id={{ log.log_id }}"
-            hx-target="#evtx-summary" hx-swap="innerHTML">Compute summary</button>
+            hx-get="{{ event_base }}/summary?log_id={{ log.log_id }}"
+            hx-target="#evtx-summary" hx-swap="innerHTML">Tính tóm tắt</button>
     <div id="evtx-summary"></div>
   </details>
 </div>

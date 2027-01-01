@@ -18,21 +18,20 @@
 {% endif %}
 
 <p class="muted small-note">
-  Hash lookups send only a hash to VirusTotal. Evidence files and extracted
-  copies are never uploaded, and this page never displays the stored key.
+  Tra cứu hash chỉ gửi hash tới VirusTotal. Tệp bằng chứng và bản sao trích xuất không bao giờ được tải lên; trang này không bao giờ hiển thị key đã lưu.
 </p>
 
 <dl class="file-facts">
-  <dt>Status</dt>
+  <dt>Trạng thái</dt>
   <dd>{{ "configured" if status.configured else "not configured" }}</dd>
-  <dt>Source</dt>
+  <dt>Nguồn</dt>
   <dd>
     {% if status.source == "environment" %}
       environment variable <code>VT_API_KEY</code>
     {% elif status.source == "ui" %}
       UI secret store (<code>var/secrets/virustotal.key</code>, mode 0600)
     {% else %}
-      none
+      không có
     {% endif %}
   </dd>
   <dt>Key</dt>
@@ -42,7 +41,7 @@
   <dt>Local rate limit</dt>
   <dd>{{ status.rate_limit_per_minute }} outbound requests per minute</dd>
   <dt>Cache</dt>
-  <dd>{{ status.cache_ttl_seconds }} seconds for found reports (404 is cached shorter)</dd>
+  <dd>{{ status.cache_ttl_seconds }} seconds for found reports (404 is đã cache shorter)</dd>
 </dl>
 
 {% if status.source == "environment" %}
@@ -63,7 +62,7 @@
          minlength="64" maxlength="64"
          placeholder="64 hexadecimal characters">
   <p class="muted small-note">
-    The key is written atomically to a 0600 file in a 0700 directory and is
+    The key is written atomically to a 0600 file in a 0700 directory và is
     never returned to the browser after saving. It is not encrypted; Unix file
     permissions are the protection.
   </p>
@@ -75,15 +74,14 @@
       hx-target="#vt-settings-card" hx-swap="innerHTML"
       hx-confirm="Remove the UI-stored VirusTotal key? Environment variables are not affected.">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <button type="submit" class="secondary">Remove stored key</button>
+  <button type="submit" class="secondary">Xóa key đã lưu</button>
 </form>
 {% endif %}
 
 <section class="triage-block">
-  <h3>Test lookup</h3>
+  <h3>Kiểm tra tra cứu</h3>
   <p class="muted small-note">
-    A test sends the hash you enter to VirusTotal and uses quota. Use a hash you
-    choose; this form does not read evidence data.
+    Kiểm tra sẽ gửi hash bạn nhập tới VirusTotal và tiêu tốn quota. Hãy dùng hash bạn chọn; biểu mẫu này không đọc dữ liệu bằng chứng.
   </p>
   <form class="form" hx-post="/settings/integrations/virustotal/test"
         hx-target="#vt-test-result" hx-swap="innerHTML">
@@ -93,7 +91,7 @@
            minlength="32" maxlength="64" autocomplete="off"
            placeholder="hash to look up">
     <button type="submit" {% if not status.configured %}disabled{% endif %}>
-      Test lookup
+      Kiểm tra tra cứu
     </button>
   </form>
   <div id="vt-test-result" aria-live="polite"></div>

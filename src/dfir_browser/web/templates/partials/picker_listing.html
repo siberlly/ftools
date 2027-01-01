@@ -1,18 +1,18 @@
 {% if error %}
 <div class="picker-error">
-  <p class="badge deleted">Cannot open this folder</p>
+  <p class="badge deleted">Không thể mở thư mục này</p>
   <p class="small-note">{{ error }}</p>
-  <button type="button" class="tree-btn" data-picker-close>Close</button>
+  <button type="button" class="tree-btn" data-picker-close>Đóng</button>
 </div>
 {% else %}
 <div class="picker" data-picker-path="{{ listing.path }}">
   <div class="picker-head">
-    <strong>Select file</strong>
-    <button type="button" class="link" data-picker-close>Close</button>
+    <strong>Chọn tệp</strong>
+    <button type="button" class="link" data-picker-close>Đóng</button>
   </div>
 
-  <nav class="picker-breadcrumb small-note" aria-label="Picker path">
-    <button type="button" class="link" data-picker-go="">{{ 'Home' if listing.path == home_path or kind == 'case' else 'Allowed roots' }}</button>
+  <nav class="picker-breadcrumb small-note" aria-label="Đường dẫn chọn tệp">
+    <button type="button" class="link" data-picker-go="">{{ 'Trang chủ' if listing.path == home_path or kind == 'case' else 'Thư mục được phép' }}</button>
     {% if listing.path %}
       {% set parts = listing.path.split('/') %}
       {% for part in parts %}
@@ -26,7 +26,7 @@
 
   {% if listing.path and listing.parent %}
   <button type="button" class="tree-btn" data-picker-go="{{ listing.parent }}">
-    ↑ Parent folder
+    ↑ Thư mục cha
   </button>
   {% endif %}
 
@@ -48,11 +48,11 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted small-note">No files in this folder.</p>
+  <p class="muted small-note">Không có tệp trong thư mục này.</p>
   {% endif %}
 
   {% if listing.truncated %}
-  <p class="badge unalloc">Listing truncated at {{ listing.limit }} entries.</p>
+  <p class="badge unalloc">Danh sách bị cắt ở {{ listing.limit }} mục.</p>
   {% endif %}
   {% if listing.warnings %}
   <ul class="small-note muted">
@@ -60,8 +60,7 @@
   </ul>
   {% endif %}
   <p class="muted small-note">
-    All regular file types are shown. Disk images are registered as evidence;
-    PCAP and other files are added to Case files.
+    Tất cả loại tệp thông thường được hiển thị. Ảnh đĩa được đăng ký làm bằng chứng; PCAP và tệp khác được thêm vào Tệp đính kèm vụ việc.
   </p>
 </div>
 {% endif %}

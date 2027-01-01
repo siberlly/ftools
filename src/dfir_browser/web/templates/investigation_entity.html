@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Entity Explorer — DFIR Browser{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Entity Explorer</h1>
+    <p class="page-summary">Chọn một thực thể (file, hash, process, IP/domain/URL, người dùng) để xem toàn bộ artifact liên quan qua correlation engine.</p>
+  </div>
+  <a class="tree-btn" href="/investigation{% if case_id %}?case_id={{ case_id|urlencode }}{% endif %}">← Dashboard</a>
+</header>
+
+<section class="card">
+  <form class="form" method="get" action="/investigation/entity">
+    <label>Loại thực thể
+      <select name="entity_type">
+        {% for opt in ['file', 'hash', 'process', 'network', 'ip', 'domain', 'url', 'user', 'sid'] %}
+        <option value="{{ opt }}"{% if entity_type == opt %} selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Giá trị <input name="value" value="{{ value }}" placeholder="vd: C:\Users\alice\file.exe hoặc 8.8.8.8" autocomplete="off"></label>
+    <label>Vụ việc
+      <select name="case_id">
+        <option value="">(tất cả)</option>
+        {% for c in cases %}<option value="{{ c.case_id }}"{% if c.case_id == case_id %} selected{% endif %}>{{ c.name }} ({{ c.case_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Evidence ID <input name="evidence_id" value="{{ evidence_id }}" placeholder="ev_..." autocomplete="off"></label>
+    <details>
+      <summary>Tùy chọn nâng cao</summary>
+      <label>entry_id <input name="entry_id" value="{{ entry_id }}" inputmode="numeric"></label>
+      <label>PID <input name="pid" value="{{ pid }}" inputmode="numeric"></label>
+      <label>process_key <input name="process_key" value="{{ process_key }}"></label>
+      <label>Port <input name="port" value="{{ port }}" inputmode="numeric"></label>
+    </details>
+    <button type="submit">Tìm quan hệ</button>
+  </form>
+  <p class="small-note muted">Ví dụ: file dùng entry_id + evidence_id (hoặc đường dẫn/tên file); process dùng PID hoặc process_key; network dùng IP/domain/URL.</p>
+</section>
+
+{% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+
+{% if result %}
+<section class="card" aria-labelledby="entity-result-heading">
+  <div class="detail-head">
+    <div>
+      <h2 id="entity-result-heading">Kết quả cho {{ result.data.entity.type if result.data.entity else entity_type }}: <code>{{ result.data.entity.value if result.data.entity and result.data.entity.value else value }}</code></h2>
+      <p class="muted small-note">{{ result.summary }}</p>
+    </div>
+    <span class="badge kind">{{ result.data.counts.total }} liên kết</span>
+  </div>
+  {% for warning in result.warnings %}<div class="alert warn" role="status">{{ warning }}</div>{% endfor %}
+  {% if result.data['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Phân loại</th><th>Nguồn / loại artifact</th><th>Tiêu đề &amp; lý do</th><th>Thời gian</th><th>Tin cậy</th><th>Chi tiết</th><th></th></tr></thead>
+      <tbody>
+      {% for item in result.data['items'] %}
+        <tr>
+          <td><span class="badge kind">{{ item.classification }}</span></td>
+          <td>{{ item.source_subsystem }}<div class="small-note muted">{{ item.artifact_type }} · {{ item.source_record_id }}</div></td>
+          <td><strong>{{ item.title or '—' }}</strong><div class="small-note muted">{{ item.reason }}</div>
+            {% if item.description %}<div class="small-note">{{ (item.description or '')[:200] }}</div>{% endif %}</td>
+          <td class="small-note">{{ item.timestamp or '—' }}{% if item.raw_timestamp and item.raw_timestamp != item.timestamp %}<div class="muted">raw: {{ item.raw_timestamp }}</div>{% endif %}</td>
+          <td>{{ item.confidence }} <span class="small-note muted">({{ item.confidence_label }})</span></td>
+          <td>
+            <details>
+              <summary>Trường khớp &amp; giới hạn</summary>
+              <ul class="small-note">
+                {% for key, val in item.matching_fields.items() %}<li><code>{{ key }}</code> = {{ val }}</li>{% endfor %}
+              </ul>
+              {% if item.limitations %}<p class="small-note muted"><strong>Giới hạn:</strong></p><ul class="small-note">{% for note in item.limitations %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+              {% if item.supporting_record_ids %}<p class="small-note muted"><strong>Bản ghi hỗ trợ:</strong> {{ item.supporting_record_ids|join(', ') }}</p>{% endif %}
+            </details>
+          </td>
+          <td>{% if item.target_url and item.target_url.startswith('/') %}<a class="tree-btn" href="{{ item.target_url }}">Mở</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if result.pagination and result.pagination.pages > 1 %}
+  <nav class="entry-actions" aria-label="Phân trang">
+    {% if result.pagination.page > 1 %}
+    <a class="tree-btn" href="/investigation/entity?entity_type={{ entity_type|urlencode }}&value={{ value|urlencode }}&case_id={{ case_id|urlencode }}&evidence_id={{ evidence_id|urlencode }}&entry_id={{ entry_id|urlencode }}&pid={{ pid|urlencode }}&process_key={{ process_key|urlencode }}&port={{ port|urlencode }}&page={{ result.pagination.page - 1 }}">← Trang trước</a>
+    {% endif %}
+    <span class="small-note muted">Trang {{ result.pagination.page }}/{{ result.pagination.pages }}</span>
+    {% if result.pagination.has_more %}
+    <a class="tree-btn" href="/investigation/entity?entity_type={{ entity_type|urlencode }}&value={{ value|urlencode }}&case_id={{ case_id|urlencode }}&evidence_id={{ evidence_id|urlencode }}&entry_id={{ entry_id|urlencode }}&pid={{ pid|urlencode }}&process_key={{ process_key|urlencode }}&port={{ port|urlencode }}&page={{ result.pagination.page + 1 }}">Trang sau →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}<p class="muted small-note">Không có artifact liên quan trong phạm vi đã chọn.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

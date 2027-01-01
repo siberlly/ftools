@@ -62,8 +62,10 @@ def test_pcap_summary_and_preview(tmp_path):
             assert client.get(url, params={"query": "no.such.field == 1"}).status_code == 400
             analysis = client.get(url.replace("/pcap/packets", "/pcap/analyze"))
             assert analysis.status_code == 200
-            assert "Capture analysis" in analysis.text
-            assert 'role="tablist" aria-label="Capture analysis sections"' in analysis.text
+            assert "Phân tích gói tin" in analysis.text
+            assert 'role="tablist" aria-label="Các mục phân tích capture"' in analysis.text
+            assert 'analysis-workspace-layout' in analysis.text
+            assert 'analysis-tab-content' in analysis.text
             assert 'data-analysis-panel="packets"' in analysis.text
             assert 'data-analysis-panel="protocols" hidden' in analysis.text
             summary = client.get(url.replace("/pcap/packets", "/pcap/analysis/summary"))

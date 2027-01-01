@@ -112,6 +112,8 @@ class EvtxLog:
     created_at: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
+    case_id: str | None = None
+    item_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

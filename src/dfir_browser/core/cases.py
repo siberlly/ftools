@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import hashlib
@@ -7,13 +8,29 @@ import re
 import shutil
 import tempfile
 import threading
+import unicodedata
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from .errors import DFIRError
 from .models import utc_now_iso
+
+CASE_ID_MAX_LENGTH = 64
+CASE_ID_SLUG_MAX_LENGTH = 48
+
+
+def _case_id_slug(name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(name))
+    ascii_text = "".join(
+        char for char in normalized if not unicodedata.combining(char)
+    )
+    ascii_text = ascii_text.replace("đ", "d").replace("Đ", "D")
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-").lower()
+    slug = slug[:CASE_ID_SLUG_MAX_LENGTH].strip("-")
+    return slug or "case"
 
 
 class CaseError(DFIRError):
@@ -44,10 +61,30 @@ class CaseManager:
 
     def __init__(self, path: Path, policy, evidence_registry) -> None:
         self.path = Path(path)
+        self.lock_path = self.path.with_suffix(".lock")
         self.policy = policy
         self.evidence_registry = evidence_registry
         self._lock = threading.RLock()
         self._ensure_default()
+
+    @contextmanager
+    def _file_lock(self, exclusive: bool):
+        """Cross-process lock for cases.json (atomic writes still apply)."""
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                os.chmod(self.lock_path, 0o600)
+                fcntl.flock(
+                    descriptor,
+                    fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH,
+                )
+                yield
+            finally:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                finally:
+                    os.close(descriptor)
 
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
@@ -77,7 +114,7 @@ class CaseManager:
                 os.unlink(temporary)
 
     def _ensure_default(self) -> None:
-        with self._lock:
+        with self._file_lock(exclusive=True):
             value = self._read()
             if "case01" not in value.setdefault("cases", {}):
                 now = utc_now_iso()
@@ -86,46 +123,111 @@ class CaseManager:
             self._write(value)
 
     def list(self) -> list[CaseRecord]:
-        with self._lock:
+        with self._file_lock(exclusive=False):
             records = [CaseRecord.from_dict(item) for item in self._read()["cases"].values()]
         return sorted(records, key=lambda item: item.updated_at, reverse=True)
 
     def get(self, case_id: str) -> CaseRecord:
         case_id = self.policy.validate_case_id(case_id)
-        with self._lock:
+        with self._file_lock(exclusive=False):
             item = self._read()["cases"].get(case_id)
         if item is None:
             raise CaseError("case not found", code="case_not_found")
         return CaseRecord.from_dict(item)
 
+    def require_writable(self, case_id: str) -> CaseRecord:
+        record = self.get(case_id)
+        if record.status != "active":
+            raise CaseError("restore this archived case before modifying it", code="case_archived")
+        return record
+
     def active(self) -> CaseRecord:
-        with self._lock:
+        with self._file_lock(exclusive=False):
             value = self._read()
             case_id = value.get("active_case_id", "case01")
-        return self.get(case_id)
+            item = value["cases"].get(case_id)
+        if item is None:
+            raise CaseError("case not found", code="case_not_found")
+        return CaseRecord.from_dict(item)
 
-    def create(self, case_id: str, name: str, description: str = "") -> CaseRecord:
-        case_id = self.policy.validate_case_id(case_id)
-        name, description = str(name).strip(), str(description).strip()
+    def _unique_case_id(self, name: str, existing: dict[str, Any]) -> str:
+        base = _case_id_slug(name)
+        if base not in existing:
+            return base
+        for suffix in range(2, 1000):
+            tail = f"-{suffix}"
+            candidate = f"{base[:CASE_ID_MAX_LENGTH - len(tail)].rstrip('-_')}{tail}"
+            if candidate not in existing:
+                return candidate
+        while True:
+            candidate = f"{base[:46].rstrip('-_')}-{uuid.uuid4().hex[:10]}"
+            if candidate not in existing:
+                return candidate
+
+    def create(
+        self,
+        case_id: str | None = None,
+        name: str | None = None,
+        description: str = "",
+    ) -> CaseRecord:
+        if name is None:
+            name, case_id = case_id, None
+        name = str(name or "").strip()
+        description = str(description or "").strip()
         if not name or len(name) > 120 or len(description) > 1000:
             raise CaseError("case name or description is invalid", code="case_invalid")
-        with self._lock:
+        explicit_id = case_id is not None and str(case_id).strip() != ""
+        if explicit_id:
+            case_id = self.policy.validate_case_id(str(case_id).strip())
+        with self._file_lock(exclusive=True):
             value = self._read()
-            if case_id in value["cases"]:
+            cases = value["cases"]
+            if explicit_id and case_id in cases:
                 raise CaseError("case id already exists", code="case_exists")
+            if not explicit_id:
+                case_id = self._unique_case_id(name, cases)
             now = utc_now_iso()
             record = CaseRecord(case_id, name, description, "active", now, now)
-            value["cases"][case_id] = record.to_dict()
+            cases[case_id] = record.to_dict()
             value["active_case_id"] = case_id
             self._write(value)
         self.policy.case_exports_dir(case_id)
         return record
 
+    def update(
+        self,
+        case_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> CaseRecord:
+        case_id = self.policy.validate_case_id(case_id)
+        updates: dict[str, Any] = {}
+        if name is not None:
+            cleaned_name = str(name).strip()
+            if not cleaned_name or len(cleaned_name) > 120:
+                raise CaseError("case name is invalid", code="case_invalid")
+            updates["name"] = cleaned_name
+        if description is not None:
+            cleaned_description = str(description).strip()
+            if len(cleaned_description) > 1000:
+                raise CaseError("case description is invalid", code="case_invalid")
+            updates["description"] = cleaned_description
+        with self._file_lock(exclusive=True):
+            value = self._read()
+            item = value["cases"].get(case_id)
+            if item is None:
+                raise CaseError("case not found", code="case_not_found")
+            if updates:
+                item.update(updates, updated_at=utc_now_iso())
+                self._write(value)
+        return self.get(case_id)
+
     def open(self, case_id: str) -> CaseRecord:
         record = self.get(case_id)
         if record.status == "archived":
             raise CaseError("restore this archived case before opening it", code="case_archived")
-        with self._lock:
+        with self._file_lock(exclusive=True):
             value = self._read()
             value["active_case_id"] = case_id
             value["cases"][case_id]["updated_at"] = utc_now_iso()
@@ -134,7 +236,7 @@ class CaseManager:
 
     def set_archived(self, case_id: str, archived: bool) -> CaseRecord:
         self.get(case_id)
-        with self._lock:
+        with self._file_lock(exclusive=True):
             value = self._read()
             if archived and value.get("active_case_id") == case_id:
                 replacement = next((key for key, item in value["cases"].items() if key != case_id and item.get("status") == "active"), None)
@@ -188,6 +290,7 @@ class CaseManager:
         return items
 
     def add_file(self, case_id: str, filename: str, source, *, max_bytes: int = 1024 * 1024 * 1024) -> dict[str, Any]:
+        self.require_writable(case_id)
         files_dir = self._files_dir(case_id)
         display_name = Path(filename.replace("\\", "/")).name.strip()
         if (not display_name or display_name in {".", ".."} or len(display_name) > 255
@@ -252,6 +355,7 @@ class CaseManager:
         return path, item
 
     def delete_file(self, case_id: str, item_id: str) -> None:
+        self.require_writable(case_id)
         with self._lock:
             path, item = self.file_for_download(case_id, item_id)
             files_dir = path.parent
@@ -279,17 +383,19 @@ class CaseManager:
         case_id = self.policy.validate_case_id(case_id)
         if self.evidence_count(case_id):
             raise CaseError("only empty cases can be deleted; archive this case instead", code="case_not_empty")
-        with self._lock:
+        root = self.policy.var_dir / "cases" / case_id
+        if root.is_symlink():
+            raise CaseError("case directory must not be a symlink", code="case_unsafe_path")
+        if self.list_files(case_id):
+            raise CaseError("remove case files before deleting this case", code="case_not_empty")
+        with self._file_lock(exclusive=True):
             value = self._read()
             if value.get("active_case_id") == case_id:
                 raise CaseError("open another case before deleting this one", code="case_is_active")
             if case_id not in value["cases"]:
                 raise CaseError("case not found", code="case_not_found")
-            root = self.policy.var_dir / "cases" / case_id
             if root.is_symlink():
                 raise CaseError("case directory must not be a symlink", code="case_unsafe_path")
-            if self.list_files(case_id):
-                raise CaseError("remove case files before deleting this case", code="case_not_empty")
             if root.exists():
                 cases_root = (self.policy.var_dir / "cases").resolve()
                 if not root.resolve().parent == cases_root:

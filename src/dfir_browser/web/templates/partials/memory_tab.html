@@ -1,0 +1,564 @@
+{% macro memory_tree_node(node, evidence_id, job_id) %}
+<li class="memory-tree-node">
+  <button type="button" class="link memory-process-link"
+          hx-get="/evidence/{{ evidence_id }}/memory/process?{% if node.process_key %}process_key={{ node.process_key|urlencode }}{% else %}pid={{ node.pid }}{% endif %}{% if job_id %}&job_id={{ job_id }}{% endif %}"
+          hx-target="#memory-detail" hx-swap="innerHTML">
+    {{ node.image_name or "(unknown)" }} <span class="muted">PID {{ node.pid if node.pid is not none else "?" }} · PPID {{ node.ppid if node.ppid is not none else "?" }}</span>
+  </button>
+  <code class="small-note">{{ node.offset or "no-offset" }}</code>
+  {% if node.children %}
+  <ul class="memory-tree-children">
+    {% for child in node.children %}{{ memory_tree_node(child, evidence_id, job_id) }}{% endfor %}
+  </ul>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro status_notice(data) %}
+  {% if data.get('analysis_status') == 'not_analyzed' %}
+  <div class="alert info memory-state" role="status">
+    <strong>Chưa phân tích.</strong> Bằng chứng này chưa có phân tích bộ nhớ. Mở tab Tổng quan và chọn plugin để bắt đầu; không có plugin nào tự chạy.
+  </div>
+  {% elif data.get('analysis_status') not in ('completed', 'partial') %}
+  <div class="alert error memory-state" role="alert">
+    <strong>Phân tích {{ data.get('analysis_status') }}.</strong>
+    {% if data.get('job') and data.get('job').get('error_message') %}{{ data.get('job').get('error_message') }}{% endif %}
+    {% if data.get('warnings') %}<ul>{% for warning in data.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endif %}
+{% endmacro %}
+
+<div class="memory-tab-body" data-memory-panel="{{ active_tab }}">
+{% if active_tab == 'overview' %}
+  {% set job = data.get('job') %}
+  {% set progress = data.get('progress_info') or {} %}
+  {% set effective = data.get('effective_analysis') or {} %}
+  {% set os_info = data.get('os') or {} %}
+  {% set memory_meta = data.get('memory') or {} %}
+  {% set info_plugins = memory_meta.get('plugins') or [] %}
+  {% set default_plugins = memory_meta.get('default_plugins') or [] %}
+  <section class="memory-overview-header">
+    <div class="detail-head">
+      <div>
+        <h2>Tổng quan phân tích</h2>
+        <p class="muted small-note">
+          Trạng thái hiệu lực: <strong>{{ data.get('analysis_status') }}</strong>
+          {% if data.get('latest_job_status') %} · job gần nhất: {{ data.get('latest_job_status') }}{% endif %}
+          {% if job %} · job <code>{{ job.job_id }}</code> · {{ job.status }}{% endif %}
+          {% if effective.get('effective_job_ids') %} · effective jobs: {% for jid in effective.get('effective_job_ids') %}<code>{{ jid }}</code>{% if not loop.last %} {% endif %}{% endfor %}{% endif %}
+          {% if effective.get('stale') %} · <span class="badge unalloc">stale</span>{% endif %}
+        </p>
+      </div>
+      {% if job and job.get('status') in ('queued', 'running') %}
+      <form method="post" action="/evidence/{{ record.evidence_id }}/memory/jobs/{{ job.job_id }}/cancel">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Hủy phân tích</button>
+      </form>
+      {% endif %}
+    </div>
+
+    {% if job and job.get('status') in ('queued', 'running') %}
+    {% set indeterminate = progress.get('progress_mode') == 'indeterminate' or not progress.get('progress_available', True) %}
+    <div class="alert warn memory-poll" role="status"
+         hx-get="/evidence/{{ record.evidence_id }}/memory/tab/overview?job_id={{ job.job_id }}"
+         hx-trigger="every 2s" hx-target="#memory-content" hx-swap="innerHTML">
+      <strong>Phân tích {{ job.get('status') }}</strong>
+      {% if indeterminate %}
+        — <span class="badge kind">đang chạy · chưa xác định %</span>
+      {% else %}
+        — {{ progress.get('progress_percent', job.get('progress_percent', 0)) }}%
+      {% endif %}
+      <div class="memory-progress-track" role="progressbar"
+           aria-valuemin="0" aria-valuemax="100"
+           {% if not indeterminate %}aria-valuenow="{{ progress.get('progress_percent', job.get('progress_percent', 0)) }}"{% endif %}>
+        <div class="memory-progress-fill{% if indeterminate %} indeterminate{% endif %}"
+             {% if not indeterminate %}style="width: {{ progress.get('progress_percent', job.get('progress_percent', 0)) }}%"{% endif %}></div>
+      </div>
+      <div class="small-note">
+        Plugin hiện tại: <code>{{ progress.get('current_plugin') or job.get('current_plugin') or "chờ chạy" }}</code>
+        ({{ job.get('completed_plugins', 0) }}/{{ job.get('total_plugins', 0) }} hoàn tất)
+        · giai đoạn: <code>{{ progress.get('stage') or job.get('stage') or job.get('status') }}</code>
+        {% if progress.get('elapsed_seconds') is not none %} · đã chạy {{ progress.get('elapsed_seconds') }}s{% endif %}
+        {% if progress.get('queued_wait_seconds') is not none %} · chờ queue {{ progress.get('queued_wait_seconds') }}s{% endif %}
+        {% if progress.get('last_activity_at') %} · hoạt động cuối {{ progress.get('last_activity_at') }}{% endif %}
+        {% if progress.get('process_pid') %} · PID tiến trình <code>{{ progress.get('process_pid') }}</code>
+          {% if progress.get('process_alive') is sameas true %} (đang sống){% elif progress.get('process_alive') is sameas false %} (không còn sống){% endif %}
+        {% endif %}
+        {% if (progress.get('resource_usage') or {}).get('rss_bytes') %} · RSS {{ (progress.get('resource_usage').get('rss_bytes') / 1048576)|round(1) }} MiB{% endif %}
+        · hủy: <code>{{ progress.get('cancellation_status', 'none') }}</code>
+      </div>
+      {% if progress.get('warnings') %}
+      <details class="small-note">
+        <summary>Cảnh báo thực thi plugin ({{ progress.get('warning_count', progress.get('warnings')|length) }})</summary>
+        <ul>{% for warning in progress.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if not job %}
+    <div class="alert info memory-state" role="status">
+      <strong>Chưa phân tích.</strong> Chọn plugin bên dưới và bắt đầu phân tích rõ ràng. Mở bằng chứng bộ nhớ không bao giờ tự chạy tất cả plugin.
+    </div>
+    {% elif job.get('status') not in ('completed', 'partial', 'queued', 'running') %}
+    <div class="alert error memory-state" role="alert">
+      <strong>Phân tích {{ job.get('status') }}.</strong>
+      {% if job.get('error_code') %}<code>{{ job.get('error_code') }}</code>{% endif %}
+      {{ job.get('error_message') or '' }}
+    </div>
+    {% endif %}
+
+    <dl class="memory-facts">
+      <div><dt>Hệ điều hành ứng viên</dt><dd>{% if os_info.get('os_detection_claimed') %}{{ os_info.get('os_candidate') }}{% else %}<span class="muted">Không xác định (không có dòng OS thành công từ windows.info)</span>{% endif %}</dd></div>
+      <div><dt>Bản dựng kernel</dt><dd>{{ os_info.get('kernel_build') or "không xác định" }}</dd></div>
+      <div><dt>Kiến trúc</dt><dd>{{ os_info.get('architecture') or "không xác định" }}</dd></div>
+      <div><dt>Phiên bản kernel</dt><dd>{{ os_info.get('kernel_version') or "không xác định" }}</dd></div>
+      <div><dt>Layer bộ nhớ / kernel base</dt><dd><code>{{ (os_info.get('memory_layer') or {}).get('kernel_base') or "không xác định" }}</code> · DTB <code>{{ (os_info.get('memory_layer') or {}).get('dtb') or "n/a" }}</code></dd></div>
+      <div><dt>Symbol</dt><dd><code>{{ (os_info.get('memory_layer') or {}).get('symbols') or "chưa báo cáo" }}</code> — local {{ memory_meta.get('symbols', {}).get('file_count', 0) }} tệp, {{ "offline" if memory_meta.get('symbols', {}).get('offline') else "tự động tải" }}</dd></div>
+      <div><dt>Volatility version</dt><dd>{{ memory_meta.get('engine', {}).get('version') or "không khả dụng" }}{% if memory_meta.get('engine', {}).get('available') and not memory_meta.get('engine', {}).get('version_supported') %} <span class="badge unalloc">phiên bản chưa xác minh</span>{% endif %}</dd></div>
+      <div><dt>SHA-256 bằng chứng</dt><dd><code class="hash">{{ record.source_sha256 }}</code></dd></div>
+      <div><dt>Ảnh nhận diện</dt><dd>{{ memory_meta.get('image', {}).get('format_label') or record.layout.details.memory_format }}</dd></div>
+      <div><dt>Trạng thái phân tích</dt><dd><span class="status-badge">{{ data.get('analysis_status') }}</span></dd></div>
+    </dl>
+
+    {% if data.get('counts') %}
+    <div class="memory-counts">
+      <span class="badge kind">Tiến trình (pslist): {{ data.get('counts', {}).get('processes', {}).get('windows.pslist', 0) }}</span>
+      <span class="badge kind">psscan: {{ data.get('counts', {}).get('processes', {}).get('windows.psscan', 0) }}</span>
+      <span class="badge kind">Mạng: {{ data.get('counts', {}).get('network', 0) }}</span>
+      <span class="badge kind">Phát hiện: {{ data.get('counts', {}).get('findings', 0) }}</span>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card memory-plugin-controls" aria-labelledby="memory-plugin-controls-heading">
+    <div class="detail-head">
+      <div>
+        <h2 id="memory-plugin-controls-heading">Điều khiển thực thi plugin</h2>
+        <p class="muted small-note">Chỉ dùng plugin Volatility trong allowlist. Tham số được kiểm tra; không chấp nhận shell hoặc đường dẫn plugin tùy ý. Plugin Linux chỉ ở mức capability trong bản này.</p>
+      </div>
+    </div>
+    {% if not memory_meta.get('engine', {}).get('available') %}
+    <div class="alert warn" role="status">Volatility 3 không khả dụng; điều khiển phân tích bị tắt. Hãy cài Volatility 3 và tải lại trang.</div>
+    {% endif %}
+    <form class="form memory-analysis-form" method="post" action="/evidence/{{ record.evidence_id }}/memory/analysis">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <fieldset {% if not memory_meta.get('engine', {}).get('available') %}disabled{% endif %}>
+        <legend>Plugins</legend>
+        <div class="memory-plugin-grid">
+          {% for spec in info_plugins %}
+          <label class="memory-plugin-option{% if not spec.available %} unavailable{% endif %}">
+            <input type="checkbox" name="plugins" value="{{ spec.plugin_id }}"
+                   {% if spec.available and spec.plugin_id in default_plugins %}checked{% endif %}
+                   {% if not spec.available or not spec.supported_os or 'windows' not in spec.supported_os %}disabled{% endif %}>
+            <span>
+              <strong>{{ spec.display_name }}</strong>
+              <code>{{ spec.plugin_id }}</code>
+              <small class="muted">P{{ spec.priority }} · {{ spec.category }}{% if spec.plugin_id.startswith('linux.') %} · chỉ capability Linux (chưa xác minh){% endif %}</small>
+              <small class="muted">{{ spec.description }}</small>
+              {% if not spec.available %}<small class="muted">Không khả dụng: {{ spec.available_reasons|join('; ') }}</small>{% endif %}
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="memory-analysis-actions">
+        <label>Lọc PID tùy chọn <input name="pid" type="text" placeholder="vd: 1234 hoặc 1234,5678" autocomplete="off" inputmode="numeric"></label>
+        <button type="submit" {% if not memory_meta.get('engine', {}).get('available') %}disabled{% endif %}>Chạy các plugin đã chọn</button>
+        <span class="muted small-note">Bộ lọc PID chỉ áp dụng cho plugin hỗ trợ --pid.</span>
+      </div>
+    </form>
+  </section>
+
+  {% if data.get('executions') %}
+  <section class="card memory-executions" aria-labelledby="memory-executions-heading">
+    <h2 id="memory-executions-heading">Thực thi plugin</h2>
+    <div class="table-wrap">
+      <table class="listing compact">
+        <thead><tr><th>Plugin</th><th>Trạng thái</th><th>Completeness</th><th>Bản ghi đã lưu</th><th>Thời lượng</th><th>Chi tiết</th><th></th></tr></thead>
+        <tbody>
+        {% for execution in data.get('executions') %}
+        <tr>
+          <td><code>{{ execution.plugin_id }}</code></td>
+          <td><span class="status-badge">{{ execution.status }}</span>{% if execution.cached %} <span class="badge kind">đã cache</span>{% endif %}</td>
+          <td><code>{{ execution.completeness or "unknown" }}</code>{% if execution.completeness_cause %}<br><span class="small-note muted">{{ execution.completeness_cause }}</span>{% endif %}</td>
+          <td>{{ execution.rows_stored }}{% if execution.truncated %} <span class="badge unalloc">bị cắt</span>{% endif %}</td>
+          <td>{% if execution.duration_ms is not none %}{{ "%.2f"|format(execution.duration_ms / 1000) }}s{% else %}—{% endif %}</td>
+          <td>
+            {% if execution.error_code or execution.error_message or execution.warnings %}
+            <details>
+              <summary>{{ execution.error_code or "warnings" }}</summary>
+              {% if execution.error_message %}<p class="small-note">{{ execution.error_message }}</p>{% endif %}
+              {% if execution.warnings %}<ul class="small-note">{% for warning in execution.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+              {% if execution.stderr_excerpt %}<pre class="memory-json">{{ execution.stderr_excerpt }}</pre>{% endif %}
+            </details>
+            {% else %}<span class="muted small-note">OK</span>{% endif %}
+          </td>
+          <td>
+            {% if execution.status in ('completed', 'partial') %}
+            <button type="button" class="tree-btn"
+                    hx-get="/evidence/{{ record.evidence_id }}/memory/tab/plugins?plugin_id={{ execution.plugin_id }}"
+                    hx-target="#memory-content" hx-swap="innerHTML">Bản ghi</button>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if data.get('warnings') %}
+  <div class="alert warn" role="status">
+    <strong>Cảnh báo</strong>
+    <ul>{% for warning in data.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <section class="card metadata-card">
+    <h2>Giới hạn</h2>
+    <ul class="small-note">{% for limitation in data.get('limitations') or [] %}<li>{{ limitation }}</li>{% endfor %}</ul>
+  </section>
+
+{% elif active_tab == 'processes' %}
+  {{ status_notice(data) }}
+  <div class="detail-head">
+    <div>
+      <h2>Trình duyệt tiến trình</h2>
+      <p class="muted small-note">Nguồn: <code>{{ data.get('plugin_id') or "none" }}</code> · định danh dùng PID + offset bộ nhớ khi có (có thể trùng PID).</p>
+    </div>
+  </div>
+  <form class="form memory-filter-form" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/processes"
+        hx-target="#memory-content" hx-swap="innerHTML">
+    {% if data.get('job_id') %}<input type="hidden" name="job_id" value="{{ data.get('job_id') }}">{% endif %}
+    <label>Tìm kiếm <input name="q" value="{{ query }}" placeholder="tên, PID, dòng lệnh…" maxlength="256"></label>
+    <label>Plugin
+      <select name="plugin_id">
+        <option value="">Plugin tiến trình thành công mặc định</option>
+        <option value="windows.pslist" {% if data.get('plugin_id') == 'windows.pslist' %}selected{% endif %}>windows.pslist</option>
+        <option value="windows.psscan" {% if data.get('plugin_id') == 'windows.psscan' %}selected{% endif %}>windows.psscan</option>
+        <option value="windows.pstree" {% if data.get('plugin_id') == 'windows.pstree' %}selected{% endif %}>windows.pstree</option>
+      </select>
+    </label>
+    <label>PID <input name="pid" value="{{ pid if pid is not none else '' }}" inputmode="numeric" size="8"></label>
+    <label>Sắp xếp
+      <select name="sort">
+        <option value="pid" {% if request.query_params.get('sort', 'pid') == 'pid' %}selected{% endif %}>PID</option>
+        <option value="ppid" {% if request.query_params.get('sort') == 'ppid' %}selected{% endif %}>PPID</option>
+        <option value="image_name" {% if request.query_params.get('sort') == 'image_name' %}selected{% endif %}>Tên</option>
+        <option value="offset" {% if request.query_params.get('sort') == 'offset' %}selected{% endif %}>Offset</option>
+        <option value="create_time" {% if request.query_params.get('sort') == 'create_time' %}selected{% endif %}>Tạo lúc</option>
+      </select>
+    </label>
+    <label>Hướng
+      <select name="sort_dir">
+        <option value="asc" {% if request.query_params.get('sort_dir', 'asc') == 'asc' %}selected{% endif %}>Tăng dần</option>
+        <option value="desc" {% if request.query_params.get('sort_dir') == 'desc' %}selected{% endif %}>Giảm dần</option>
+      </select>
+    </label>
+    <button type="submit">Áp dụng</button>
+  </form>
+  {% if data.get('items') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      <thead><tr><th>Plugin</th><th>PID</th><th>PPID</th><th>Tên tiến trình</th><th>Offset</th><th>Phiên</th><th>Luồng</th><th>Handle</th><th>Tạo lúc</th><th>Thoát</th><th>Dòng lệnh</th><th></th></tr></thead>
+      <tbody>
+      {% for item in data.get('items') %}
+      <tr>
+        <td><code>{{ item.plugin_id }}</code></td>
+        <td>{% if item.pid is not none %}<button type="button" class="link" title="Open process details và related artifacts"
+                    hx-get="/evidence/{{ record.evidence_id }}/memory/process?{% if item.process_key %}process_key={{ item.process_key|urlencode }}{% else %}pid={{ item.pid }}{% endif %}{% if data.get('job_id') %}&job_id={{ data.get('job_id') }}{% endif %}"
+                    hx-target="#memory-detail" hx-swap="innerHTML">{{ item.pid }}</button>{% else %}—{% endif %}</td>
+        <td>{{ item.ppid if item.ppid is not none else "—" }}</td>
+        <td>{{ item.image_name or "—" }}</td>
+        <td><code>{{ item.offset or "—" }}</code></td>
+        <td>{{ item.session_id if item.session_id is not none else "—" }}</td>
+        <td>{{ item.threads if item.threads is not none else "—" }}</td>
+        <td>{{ item.handles if item.handles is not none else "—" }}</td>
+        <td>{{ item.create_time or "—" }}</td>
+        <td>{{ item.exit_time or "—" }}</td>
+        <td>{{ item.cmdline or "—" }}</td>
+        <td><button type="button" class="tree-btn"
+                    hx-get="/evidence/{{ record.evidence_id }}/memory/process?{% if item.process_key %}process_key={{ item.process_key|urlencode }}{% else %}pid={{ item.pid }}{% endif %}{% if data.get('job_id') %}&job_id={{ data.get('job_id') }}{% endif %}"
+                    hx-target="#memory-detail" hx-swap="innerHTML">Chi tiết</button></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.get('analysis_status') in ('completed', 'partial') %}
+  <p class="empty-state compact muted">Không có bản ghi tiến trình phù hợp bộ lọc.</p>
+  {% endif %}
+  {% if data.get('total_pages', 0) > 1 %}
+  {% set base_qs = "/evidence/" ~ record.evidence_id ~ "/memory/tab/processes?job_id=" ~ (data.get('job_id') or '') ~ "&q=" ~ (query|urlencode) ~ "&plugin_id=" ~ (data.get('plugin_id') or '') ~ "&pid=" ~ (pid if pid is not none else '') ~ "&sort=" ~ request.query_params.get('sort', 'pid') ~ "&sort_dir=" ~ request.query_params.get('sort_dir', 'asc') %}
+  <div class="pager">
+    <span>Trang {{ data.get('page') }}/{{ data.get('total_pages') }} · {{ data.get('total') }} bản ghi</span>
+    {% if data.get('page', 1) > 1 %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') - 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Trước</button>{% endif %}
+    {% if data.get('page') < data.get('total_pages') %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') + 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Tiếp</button>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif active_tab == 'process-tree' %}
+  {{ status_notice(data) }}
+  <div class="detail-head">
+    <div>
+      <h2>Cây tiến trình</h2>
+      <p class="muted small-note">Plugin nguồn: <code>{{ data.get('source_plugin') or "none" }}</code> · {{ data.get('node_count', 0) }} nút tiến trình. Liên kết cha chỉ theo PPID có thể mơ hồ khi PID bị tái sử dụng.</p>
+    </div>
+  </div>
+  {% if data.get('roots') %}
+  <ul class="memory-tree" role="tree" aria-label="Memory process tree">
+    {% for node in data.get('roots') %}{{ memory_tree_node(node, record.evidence_id, data.get('job_id')) }}{% endfor %}
+  </ul>
+  {% elif data.get('analysis_status') in ('completed', 'partial') %}
+  <p class="empty-state compact muted">Không có dữ liệu cây tiến trình. Hãy chạy windows.pstree hoặc windows.pslist.</p>
+  {% endif %}
+  {% if data.get('warnings') %}
+  <div class="alert warn" role="status"><ul>{% for warning in data.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+{% elif active_tab == 'network' %}
+  {{ status_notice(data) }}
+  <div class="detail-head"><div><h2>Trình duyệt mạng</h2><p class="muted small-note">Nguồn: <code>windows.netscan</code></p></div></div>
+  <form class="form memory-filter-form" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/network" hx-target="#memory-content" hx-swap="innerHTML">
+    {% if data.get('job_id') %}<input type="hidden" name="job_id" value="{{ data.get('job_id') }}">{% endif %}
+    <label>Tìm kiếm <input name="q" value="{{ query }}" placeholder="địa chỉ, chủ sở hữu, trạng thái…" maxlength="256"></label>
+    <label>Giao thức <input name="proto" value="{{ request.query_params.get('proto', '') }}" placeholder="TCPv4" size="10"></label>
+    <label>PID <input name="pid" value="{{ pid if pid is not none else '' }}" inputmode="numeric" size="8"></label>
+    <label>Sắp xếp
+      <select name="sort">
+        {% for option in ('pid', 'proto', 'local_port', 'foreign_port', 'state', 'created') %}
+        <option value="{{ option }}" {% if request.query_params.get('sort', 'pid') == option %}selected{% endif %}>{{ option }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Áp dụng</button>
+  </form>
+  {% if data.get('items') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      <thead><tr><th>Giao thức</th><th>Cục bộ</th><th>Bên ngoài</th><th>Trạng thái</th><th>PID</th><th>Chủ sở hữu</th><th>Phạm vi remote</th><th>Tạo lúc</th><th>Kỹ thuật</th></tr></thead>
+      <tbody>
+      {% for item in data.get('items') %}
+      <tr>
+        <td>{{ item.proto or "—" }}</td>
+        <td><code>{{ item.local_addr or "?" }}:{{ item.local_port if item.local_port is not none else "?" }}</code></td>
+        <td><code>{{ item.foreign_addr or "?" }}:{{ item.foreign_port if item.foreign_port is not none else "?" }}</code></td>
+        <td>{{ item.state or "—" }}</td>
+        <td>{{ item.pid if item.pid is not none else "—" }}</td>
+        <td>{{ item.owner or "—" }}</td>
+        <td><code>{{ item.remote_address_scope or item.foreign_scope or "—" }}</code></td>
+        <td>{{ item.created or "—" }}</td>
+        <td>
+          <details class="small-note">
+            <summary>Technical details</summary>
+            <div>Offset: <code>{{ item.offset or "—" }}</code></div>
+            <div>Local scope: <code>{{ item.local_scope or "—" }}</code> · Foreign scope: <code>{{ item.foreign_scope or "—" }}</code></div>
+            <div>Plugin: <code>{{ item.plugin_id or "—" }}</code> · Execution: <code>{{ item.execution_id or "—" }}</code></div>
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.get('analysis_status') in ('completed', 'partial') %}
+  <p class="empty-state compact muted">Không có bản ghi mạng phù hợp bộ lọc.</p>
+  {% endif %}
+  {% if data.get('total_pages', 0) > 1 %}
+  {% set base_qs = "/evidence/" ~ record.evidence_id ~ "/memory/tab/network?job_id=" ~ (data.get('job_id') or '') ~ "&q=" ~ (query|urlencode) ~ "&proto=" ~ (request.query_params.get('proto', '')|urlencode) ~ "&pid=" ~ (pid if pid is not none else '') %}
+  <div class="pager"><span>Trang {{ data.get('page') }}/{{ data.get('total_pages') }} · {{ data.get('total') }} bản ghi</span>
+    {% if data.get('page', 1) > 1 %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') - 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Trước</button>{% endif %}
+    {% if data.get('page') < data.get('total_pages') %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') + 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Tiếp</button>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif active_tab in ('dlls', 'drivers', 'handles', 'regions') %}
+  {{ status_notice(data) }}
+  <div class="detail-head">
+    <div>
+      <h2>{% if active_tab == 'dlls' %}Loaded DLLs{% elif active_tab == 'drivers' %}Ổ đĩars{% elif active_tab == 'handles' %}Handles{% else %}Memory Regions{% endif %}</h2>
+      <p class="muted small-note">Plugin: <code>{{ data.get('plugin_id') or "none" }}</code> {% if active_tab == 'regions' %}· <button type="button" class="link" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/regions?plugin_id=windows.vadinfo{% if data.get('job_id') %}&job_id={{ data.get('job_id') }}{% endif %}" hx-target="#memory-content" hx-swap="innerHTML">VAD regions</button> / <button type="button" class="link" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/regions?plugin_id=windows.malfind{% if data.get('job_id') %}&job_id={{ data.get('job_id') }}{% endif %}" hx-target="#memory-content" hx-swap="innerHTML">Malfind candidates</button>{% endif %}</p>
+    </div>
+  </div>
+  <form class="form memory-filter-form" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/{{ active_tab }}" hx-target="#memory-content" hx-swap="innerHTML">
+    {% if data.get('job_id') %}<input type="hidden" name="job_id" value="{{ data.get('job_id') }}">{% endif %}
+    {% if active_tab == 'regions' %}<input type="hidden" name="plugin_id" value="{{ data.get('plugin_id') or 'windows.vadinfo' }}">{% endif %}
+    <label>Tìm kiếm <input name="q" value="{{ query }}" maxlength="256" placeholder="tên, đường dẫn, PID…"></label>
+    <label>PID <input name="pid" value="{{ pid if pid is not none else '' }}" inputmode="numeric" size="8"></label>
+    <button type="submit">Áp dụng</button>
+  </form>
+  {% if data.get('items') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      {% if active_tab == 'dlls' %}
+      <thead><tr><th>PID</th><th>Tiến trình</th><th>Tên</th><th>Base</th><th>Kích thước</th><th>LoadCount</th><th>Đường dẫn</th><th>Thời gian tải</th></tr></thead>
+      <tbody>{% for item in data.get('items') %}{% set row = item.get('data') or item %}
+      <tr><td>{{ row.get('pid') if row.get('pid') is not none else "—" }}</td><td>{{ row.get('process') or "—" }}</td><td>{{ row.get('name') or "—" }}</td><td><code>{{ row.get('base') or "—" }}</code></td><td><code>{{ row.get('size') or "—" }}</code></td><td>{{ row.get('load_count') if row.get('load_count') is not none else "—" }}</td><td>{{ row.get('path') or "—" }}</td><td>{{ row.get('load_time') or "—" }}</td></tr>
+      {% endfor %}</tbody>
+      {% elif active_tab == 'drivers' %}
+      <thead><tr><th>Tên driver</th><th>Tên</th><th>Offset</th><th>Bắt đầu</th><th>Kích thước</th><th>Service Key</th></tr></thead>
+      <tbody>{% for item in data.get('items') %}{% set row = item.get('data') or item %}
+      <tr><td>{{ row.get('driver_name') or row.get('name') or "—" }}</td><td>{{ row.get('name') or "—" }}</td><td><code>{{ row.get('offset') or "—" }}</code></td><td><code>{{ row.get('start') or row.get('base') or "—" }}</code></td><td><code>{{ row.get('size') or "—" }}</code></td><td>{{ row.get('service_key') or "—" }}</td></tr>
+      {% endfor %}</tbody>
+      {% elif active_tab == 'handles' %}
+      <thead><tr><th>PID</th><th>Tiến trình</th><th>Loại</th><th>Tên</th><th>Handle</th><th>Truy cập</th><th>Offset</th></tr></thead>
+      <tbody>{% for item in data.get('items') %}{% set row = item.get('data') or item %}
+      <tr><td>{{ row.get('pid') if row.get('pid') is not none else "—" }}</td><td>{{ row.get('process') or "—" }}</td><td>{{ row.get('type') or "—" }}</td><td>{{ row.get('name') or "—" }}</td><td><code>{{ row.get('handle_value') or "—" }}</code></td><td><code>{{ row.get('granted_access') or "—" }}</code></td><td><code>{{ row.get('offset') or "—" }}</code></td></tr>
+      {% endfor %}</tbody>
+      {% else %}
+      <thead><tr><th>PID</th><th>Tiến trình</th><th>Bắt đầu VPN</th><th>Kết thúc VPN</th><th>Bảo vệ</th><th>Tệp ánh xạ</th><th>Ghi chú</th><th>Hex preview</th><th>Kỹ thuật</th></tr></thead>
+      <tbody>{% for item in data.get('items') %}{% set row = item.get('data') or item %}
+      <tr>
+        <td>{{ row.get('pid') if row.get('pid') is not none else "—" }}</td>
+        <td>{{ row.get('process') or "—" }}</td>
+        <td><code>{{ row.get('start_vpn') or "—" }}</code></td>
+        <td><code>{{ row.get('end_vpn') or "—" }}</code></td>
+        <td>{{ row.get('protection') or "—" }}</td>
+        <td>{{ row.get('file') or "—" }}</td>
+        <td>{{ row.get('notes') or "—" }}</td>
+        <td>{% if row.get('hexdump') %}<code title="{{ row.get('hexdump')[:160] }}">{{ row.get('hexdump')[:48] }}…</code>{% else %}—{% endif %}</td>
+        <td>
+          <details class="small-note">
+            <summary>Technical details</summary>
+            <div>Tag: {{ row.get('tag') or "—" }} · CommitCharge: {{ row.get('commit_charge') if row.get('commit_charge') is not none else "—" }} · Private: {{ row.get('private_memory') if row.get('private_memory') is not none else "—" }}</div>
+            <div>Plugin: <code>{{ row.get('plugin') or item.get('plugin_id') or "—" }}</code> · Execution: <code>{{ item.get('execution_id') or "—" }}</code> · Job: <code>{{ item.get('job_id') or "—" }}</code></div>
+            {% if row.get('disasm') %}<details><summary>Disassembly</summary><pre class="memory-json">{{ row.get('disasm') }}</pre></details>{% endif %}
+          </details>
+        </td>
+      </tr>
+      {% endfor %}</tbody>
+      {% endif %}
+    </table>
+  </div>
+  {% elif data.get('analysis_status') in ('completed', 'partial') %}
+  <p class="empty-state compact muted">Không có bản ghi phù hợp bộ lọc. Hãy chạy plugin trong Tổng quan nếu chưa thực thi.</p>
+  {% endif %}
+  {% if data.get('total_pages', 0) > 1 %}
+  {% set base_qs = "/evidence/" ~ record.evidence_id ~ "/memory/tab/" ~ active_tab ~ "?job_id=" ~ (data.get('job_id') or '') ~ "&q=" ~ (query|urlencode) ~ "&pid=" ~ (pid if pid is not none else '') ~ "&plugin_id=" ~ (data.get('plugin_id') or '') %}
+  <div class="pager"><span>Trang {{ data.get('page') }}/{{ data.get('total_pages') }} · {{ data.get('total') }} bản ghi</span>
+    {% if data.get('page', 1) > 1 %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') - 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Trước</button>{% endif %}
+    {% if data.get('page') < data.get('total_pages') %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') + 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Tiếp</button>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif active_tab == 'findings' %}
+  {{ status_notice(data) }}
+  <div class="detail-head"><div><h2>Phát hiện điều tra</h2><p class="muted small-note">Phát hiện là manh mối điều tra kèm mức độ, độ tin cậy, bản ghi hỗ trợ và giới hạn — không phải kết luận malware.</p></div></div>
+  <form class="form memory-filter-form" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/findings" hx-target="#memory-content" hx-swap="innerHTML">
+    {% if data.get('job_id') %}<input type="hidden" name="job_id" value="{{ data.get('job_id') }}">{% endif %}
+    <label>Tìm kiếm <input name="q" value="{{ query }}" maxlength="256"></label>
+    <label>Mức độ
+      <select name="severity">
+        <option value="">Bất kỳ</option>
+        {% for severity in ('high', 'medium', 'low', 'info') %}<option value="{{ severity }}" {% if request.query_params.get('severity') == severity %}selected{% endif %}>{{ severity }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Áp dụng</button>
+  </form>
+  {% if data.get('items') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      <thead><tr><th>Mức độ</th><th>Danh mục</th><th>Finding</th><th>Classification</th><th>Nguồn</th><th>Độ tin cậy</th><th>Giới hạn</th></tr></thead>
+      <tbody>
+      {% for finding in data.get('items') %}
+      <tr>
+        <td><span class="badge {% if finding.severity == 'high' %}unalloc{% else %}kind{% endif %}">{{ finding.severity }}</span></td>
+        <td><code>{{ finding.category }}</code></td>
+        <td><strong>{{ finding.title }}</strong><br><span class="small-note">{{ finding.reason }}</span>
+          {% if finding.supporting %}<details><summary>Supporting records</summary><pre class="memory-json">{{ finding.supporting|tojson(indent=2) }}</pre></details>{% endif %}
+        </td>
+        <td><code>{{ finding.classification }}</code></td>
+        <td><code>{{ finding.source_plugin }}</code></td>
+        <td>{{ finding.confidence }}</td>
+        <td class="small-note">{{ finding.limitations }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.get('analysis_status') in ('completed', 'partial') %}
+  <p class="empty-state compact muted">Không có phát hiện nào cho tác vụ này.</p>
+  {% endif %}
+  {% if data.get('total_pages', 0) > 1 %}
+  {% set base_qs = "/evidence/" ~ record.evidence_id ~ "/memory/tab/findings?job_id=" ~ (data.get('job_id') or '') ~ "&q=" ~ (query|urlencode) ~ "&severity=" ~ (request.query_params.get('severity', '')|urlencode) %}
+  <div class="pager"><span>Trang {{ data.get('page') }}/{{ data.get('total_pages') }} · {{ data.get('total') }} phát hiện</span>
+    {% if data.get('page', 1) > 1 %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') - 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Trước</button>{% endif %}
+    {% if data.get('page') < data.get('total_pages') %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') + 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Tiếp</button>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif active_tab == 'plugins' %}
+  {{ status_notice(data) }}
+  <div class="detail-head"><div><h2>Kết quả plugin</h2><p class="muted small-note">Các dòng có cấu trúc được chuẩn hóa từ JSON của Volatility. Chọn plugin để đổi bảng; bản ghi được phân trang.</p></div></div>
+  <form class="form memory-filter-form" hx-get="/evidence/{{ record.evidence_id }}/memory/tab/plugins" hx-target="#memory-content" hx-swap="innerHTML">
+    {% if data.get('job_id') %}<input type="hidden" name="job_id" value="{{ data.get('job_id') }}">{% endif %}
+    <label>Plugin
+      <select name="plugin_id">
+        <option value="">Execution summary only</option>
+        {% for spec in plugins %}
+        <option value="{{ spec.plugin_id }}" {% if data.get('plugin_id') == spec.plugin_id %}selected{% endif %}>{{ spec.plugin_id }} — {{ spec.display_name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Tìm kiếm <input name="q" value="{{ query }}" maxlength="256"></label>
+    <label>PID <input name="pid" value="{{ pid if pid is not none else '' }}" inputmode="numeric" size="8"></label>
+    <button type="submit">View</button>
+  </form>
+  {% if not data.get('plugin_id') and data.get('executions') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      <thead><tr><th>Plugin</th><th>Trạng thái</th><th>Bản ghi đã thấy</th><th>Bản ghi đã lưu</th><th>Thoát</th><th>Thời lượng</th><th>Lỗi</th></tr></thead>
+      <tbody>
+      {% for execution in data.get('executions') %}
+      <tr>
+        <td><code>{{ execution.plugin_id }}</code></td>
+        <td><span class="status-badge">{{ execution.status }}</span></td>
+        <td>{{ execution.rows_seen }}</td>
+        <td>{{ execution.rows_stored }}</td>
+        <td>{{ execution.exit_code if execution.exit_code is not none else "—" }}</td>
+        <td>{% if execution.duration_ms is not none %}{{ "%.2f"|format(execution.duration_ms / 1000) }}s{% else %}—{% endif %}</td>
+        <td>{% if execution.error_message %}<details><summary>{{ execution.error_code or "error" }}</summary><p class="small-note">{{ execution.error_message }}</p>{% if execution.stderr_excerpt %}<pre class="memory-json">{{ execution.stderr_excerpt }}</pre>{% endif %}</details>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.get('items') %}
+  <div class="table-wrap">
+    <table class="listing compact memory-table">
+      <thead><tr><th>#</th><th>Loại</th><th>PID</th><th>Tiến trình / Tên</th><th>Offset</th><th>Structured data</th></tr></thead>
+      <tbody>
+      {% for item in data.get('items') %}
+      <tr>
+        <td>{{ item.record_index if item.record_index is not none else item.get('id') }}</td>
+        <td><code>{{ item.record_type or item.plugin_id }}</code></td>
+        <td>{{ item.pid if item.pid is not none else "—" }}</td>
+        <td>{{ item.process_name or item.image_name or item.owner or item.name or "—" }}</td>
+        <td><code>{{ item.offset or "—" }}</code></td>
+        <td>
+          {% if item.get('data') %}<details><summary>{{ item.get('data').get('name') or item.get('data').get('proto') or item.get('data').get('variable') or "fields" }}</summary><pre class="memory-json">{{ item.get('data')|tojson(indent=2) }}</pre></details>
+          {% else %}<span class="small-note"><code>{{ item.image_name or item.owner or item.proto or "—" }}</code> {{ item.create_time or item.created or "" }} {{ item.local_addr or "" }}{% if item.local_port is not none %}:{{ item.local_port }}{% endif %}{% if item.foreign_addr %} → {{ item.foreign_addr }}{% if item.foreign_port is not none %}:{{ item.foreign_port }}{% endif %}{% endif %}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.get('plugin_id') %}
+  <p class="empty-state compact muted">Không có bản ghi có cấu trúc cho plugin/bộ lọc này.</p>
+  {% endif %}
+  {% if data.get('total_pages', 0) > 1 %}
+  {% set base_qs = "/evidence/" ~ record.evidence_id ~ "/memory/tab/plugins?job_id=" ~ (data.get('job_id') or '') ~ "&plugin_id=" ~ (data.get('plugin_id') or '') ~ "&q=" ~ (query|urlencode) ~ "&pid=" ~ (pid if pid is not none else '') %}
+  <div class="pager"><span>Trang {{ data.get('page') }}/{{ data.get('total_pages') }} · {{ data.get('total') }} bản ghi</span>
+    {% if data.get('page', 1) > 1 %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') - 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Trước</button>{% endif %}
+    {% if data.get('page') < data.get('total_pages') %}<button class="tree-btn" hx-get="{{ base_qs }}&page={{ data.get('page') + 1 }}" hx-target="#memory-content" hx-swap="innerHTML">Tiếp</button>{% endif %}
+  </div>
+  {% endif %}
+{% endif %}
+
+{% if data.get('warnings') and active_tab != 'overview' %}
+<div class="alert warn" role="status">
+  <ul>{% for warning in data.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+</div>

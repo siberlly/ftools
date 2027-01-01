@@ -1,6 +1,6 @@
 {% if not log %}
 <div class="alert error" role="alert">
-  EVTX index job is unavailable. {{ start_error or "" }}
+  EVTX index job is không khả dụng. {{ start_error or "" }}
 </div>
 {% else %}
 <div class="registry-status evtx-status" data-state="{{ log.status }}"
@@ -13,14 +13,14 @@
   {% endif %}
   <div class="triage-status-line">
     <span class="badge {% if log.status == 'ready' %}ok{% elif log.status == 'partial' %}unalloc{% elif log.status in ('failed','interrupted') %}deleted{% else %}kind{% endif %}">{{ log.status }}</span>
-    <span class="badge kind">phase: {{ log.phase }}</span>
-    {% if log.deleted %}<span class="badge deleted">deleted</span>{% endif %}
-    {% if cached %}<span class="badge ok">cached</span>{% endif %}
+    <span class="badge kind">giai đoạn: {{ log.phase }}</span>
+    {% if log.deleted %}<span class="badge deleted">đã xóa</span>{% endif %}
+    {% if cached %}<span class="badge ok">đã cache</span>{% endif %}
   </div>
   {% if log.status in ('queued','running') %}
   <p class="muted small-note">
     Indexing <code>{{ log.filename }}</code> ({{ log.phase }}). Parsing is
-    read-only and offline.
+    read-only và offline.
   </p>
   <div class="triage-progress"><span></span></div>
   {% else %}
@@ -28,8 +28,8 @@
     {% if log.status == 'failed' %}
     <strong>{{ log.error_code }}</strong> {{ log.error_message or "" }}
     {% else %}
-    {{ log.records_indexed }} / {{ log.records_seen }} records indexed,
-    {{ log.parse_errors }} parse errors.
+    {{ log.records_indexed }} / {{ log.records_seen }} records đã index,
+    {{ log.parse_errors }} lỗi phân tích.
     {% if log.first_event_time %}<br>Range {{ log.first_event_time }} → {{ log.last_event_time }}{% endif %}
     {% endif %}
   </p>
@@ -38,18 +38,27 @@
     {% for warning in log.warnings[:5] %}<li>{{ warning }}</li>{% endfor %}
   </ul>
   {% endif %}
+  {% if log.item_id and log.status in ('ready','partial') %}
+  <div hx-get="/event-logs/{{ log.log_id }}" hx-trigger="load" hx-target="#tab-content" hx-swap="innerHTML"><p>Đang mở các sự kiện…</p></div>
+  {% endif %}
   <div class="entry-actions">
     {% if log.status in ('ready', 'partial') %}
     <button type="button" class="tree-btn"
             hx-get="/event-logs/{{ log.log_id }}"
-            hx-target="#tab-content" hx-swap="innerHTML">Open log</button>
+            hx-target="#tab-content" hx-swap="innerHTML">Mở log</button>
     {% endif %}
-    {% if log.evidence_id %}
+    {% if log.item_id %}
+    <form hx-post="/cases/{{ log.case_id }}/files/{{ log.item_id }}/events/index" hx-target="#tab-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="rebuild" value="1">
+      <button type="submit" class="tree-btn">Phân tích lại</button>
+    </form>
+    {% elif log.evidence_id %}
     <form hx-post="/evidence/{{ log.evidence_id }}/event-logs/{{ log.entry_id }}/index"
           hx-target="closest .evtx-status" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="rebuild" value="1">
-      <button type="submit" class="tree-btn">Rebuild</button>
+      <button type="submit" class="tree-btn">Xây dựng lại</button>
     </form>
     {% endif %}
   </div>

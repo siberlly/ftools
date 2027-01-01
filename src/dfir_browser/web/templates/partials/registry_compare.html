@@ -5,12 +5,12 @@
      role="status">
   <strong>Hash comparison: {{ compare.status }}</strong>
   <dl class="file-facts">
-    <dt>Algorithm</dt><dd>{{ compare.algorithm or "unknown" }}</dd>
+    <dt>Thuật toán</dt><dd>{{ compare.algorithm or "unknown" }}</dd>
     <dt>Amcache hash</dt>
     <dd>{% if compare.amcache_hash %}<code class="hash">{{ compare.amcache_hash }}</code>{% else %}n/a{% endif %}</dd>
-    <dt>Filesystem hash</dt>
+    <dt>Hệ thống tệp hash</dt>
     <dd>{% if compare.filesystem_hash %}<code class="hash">{{ compare.filesystem_hash }}</code>{% else %}n/a{% endif %}</dd>
-    <dt>Triage job</dt><dd>{{ compare.triage_job_id or "not used" }}</dd>
+    <dt>Phân tích tĩnh job</dt><dd>{{ compare.triage_job_id or "not used" }}</dd>
   </dl>
   <p class="small-note">{{ compare.note }}</p>
   {% for warning in compare.warnings %}<p class="small-note muted">{{ warning }}</p>{% endfor %}

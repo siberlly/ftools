@@ -1,197 +1,240 @@
 {% extends "base.html" %}
+{% block title %}Vụ việc · DFIR Browser{% endblock %}
+{% block body_class %}case-workspace-page{% endblock %}
 {% block content %}
-<header class="page-header">
-  <div>
-    <h1>Evidence workspace</h1>
-    <p class="page-summary">Register disk images, review their status and open a case without changing source evidence.</p>
-  </div>
-</header>
-
-{% if error %}
-<div class="alert error" role="alert">{{ error }}</div>
-{% endif %}
-
-<section class="case-manager" aria-labelledby="cases-heading">
-  <div class="detail-head">
-    <div><h2 id="cases-heading">Cases</h2><p class="muted small-note">Active: <strong>{{ active_case.name }}</strong> · <code>{{ active_case.case_id }}</code></p></div>
-    <details>
-      <summary class="tree-btn">New case</summary>
-      <form class="form case-create-form" method="post" action="/cases">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label>Case ID <input name="case_id" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" placeholder="lab-2026-01"></label>
-        <label>Name <input name="name" required maxlength="120" placeholder="CyberDefenders lab"></label>
-        <label>Description <input name="description" maxlength="1000" placeholder="Optional notes"></label>
-        <button type="submit">Create and open</button>
-      </form>
-    </details>
-  </div>
-  <div class="case-grid">
-    {% for item in cases %}
-    <article class="case-card{% if item.case_id == active_case.case_id %} active{% endif %}">
-      <div><strong>{{ item.name }}</strong> {% if item.case_id == active_case.case_id %}<span class="badge ok">open</span>{% elif item.status == 'archived' %}<span class="badge unalloc">archived</span>{% endif %}</div>
-      <code>{{ item.case_id }}</code>
-      {% if item.description %}<p class="small-note muted">{{ item.description }}</p>{% endif %}
-      <p class="small-note muted">{{ item.usage.evidence_count }} evidence · {{ item.usage.files }} files · {{ item.usage.bytes|filesize }}</p>
-      <div class="entry-actions">
-        {% if item.status == 'active' and item.case_id != active_case.case_id %}
-        <form method="post" action="/cases/{{ item.case_id }}/open"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link">Open</button></form>
-        {% endif %}
-        <form method="post" action="/cases/{{ item.case_id }}/archive">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="restore" value="{% if item.status == 'archived' %}1{% else %}0{% endif %}">
-          <button class="link">{% if item.status == 'archived' %}Restore{% else %}Archive{% endif %}</button>
-        </form>
-        {% if item.usage.evidence_count == 0 and item.case_id != active_case.case_id %}
-        <form method="post" action="/cases/{{ item.case_id }}/delete" onsubmit="return confirm('Delete this empty case workspace?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link">Delete</button></form>
-        {% endif %}
-      </div>
-    </article>
-    {% endfor %}
-  </div>
-</section>
-
-<section class="intake-panel" aria-labelledby="register-heading">
-  <div class="intake-copy">
-    <h2 id="register-heading">Add a file to {{ active_case.name }}</h2>
-    <p>Choose any file from the server. E01, raw, img and ad1 files are registered
-    as disk evidence; PCAP and other files are copied into Case files.</p>
-    <details class="allowed-roots">
-      <summary>View allowed roots</summary>
-      <ul>
-        {% for root in allowed_roots %}<li><code>{{ root }}</code></li>{% endfor %}
-      </ul>
-    </details>
-  </div>
-  <form class="form intake-form" method="post" action="/evidence">
+{% macro case_link(item) %}
+<div class="cw-case-entry"><a class="cw-case-link{% if item.case_id == active_case.case_id %} is-selected{% endif %}" href="/?case_id={{ item.case_id|urlencode }}"{% if item.case_id == active_case.case_id %} aria-current="page"{% endif %}>
+    <span class="cw-case-symbol" aria-hidden="true">▣</span>
+    <span class="cw-case-link-text"><strong>{{ item.name }}</strong><small>{{ item.usage.evidence_count }} chứng cứ · {{ item.attachment_count|default(0) }} tệp</small></span>
+  </a>
+  {% if item.status == "archived" %}<form method="post" action="/cases/{{ item.case_id }}/archive">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="path">Server file path</label>
-    <div class="input-action-row">
-      <input id="path" name="path" type="text" required
-             placeholder="/evidence/case/image.E01"
-             autocomplete="off" spellcheck="false"
-             aria-describedby="path-hint">
-      <button type="button" class="tree-btn" data-picker-open
-              aria-haspopup="dialog" aria-controls="evidence-picker">
-        Browse…
-      </button>
-      <button type="submit">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
-          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-        Add file
-      </button>
-    </div>
-    <span class="hint" id="path-hint">
-      Browse from your home directory, or paste a path inside an allowed root.
-    </span>
-  </form>
-</section>
-
-<section class="case-files-panel" id="case-files" aria-labelledby="case-files-heading">
-  <div class="section-heading">
-    <div>
-      <h2 id="case-files-heading">Case files</h2>
-      <p class="muted">Add any file type as a case attachment. Files are copied into this case and never executed.</p>
-    </div>
-    <span class="badge kind">{{ case_files|length }} file(s)</span>
-  </div>
-  <div class="case-file-actions">
-    <form class="form" method="post" action="/cases/files/upload" enctype="multipart/form-data">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="case-upload">From your computer</label>
-      <input id="case-upload" name="upload" type="file" required>
-      <button type="submit">Upload to case</button>
-    </form>
-    <form class="form" method="post" action="/cases/files/path">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="case-file-path">From a server folder</label>
-      <div class="input-action-row">
-        <input id="case-file-path" name="path" type="text" required placeholder="Choose a file from allowed roots">
-        <button type="button" class="tree-btn" data-picker-open data-picker-kind="case" data-picker-target="case-file-path">Browse…</button>
-        <button type="submit">Add to case</button>
+    <input type="hidden" name="restore" value="1">
+    <button type="submit" class="cw-restore-link">Khôi phục</button></form>
+  {% endif %}{% if item.case_id != active_case.case_id and item.case_id != global_active_case_id and item.usage.evidence_count == 0 and item.attachment_count|default(0) == 0 %}<form method="post" action="/cases/{{ item.case_id }}/delete" data-confirm="Xóa vụ việc trống này?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="cw-delete-icon" aria-label="Xóa vụ việc {{ item.name }}" title="Xóa vụ việc trống">×</button></form>
+  {% endif %}
+</div>
+{% endmacro %}
+<div class="cw-layout">
+  <aside class="cw-sidebar" aria-label="Danh sách vụ việc">
+    <div class="cw-sidebar-heading">
+      <div><span class="cw-eyebrow">KHÔNG GIAN LÀM VIỆC</span>
+        <h1>Vụ việc</h1></div>
+      <button type="button" class="cw-icon-button" data-dialog-open="create-case-dialog" aria-label="Tạo vụ việc mới" title="Tạo vụ việc mới">+</button></div>
+    <details class="cw-case-navigation" open>
+      <summary>Danh sách vụ việc <span>{{ cases|length }}</span></summary>
+      <nav class="cw-case-list" aria-label="Vụ việc đang hoạt động">
+        {% for item in cases %}{{ case_link(item) }}{% endfor %}
+      </nav>
+      {% if archived_cases %}<details class="cw-archived-list"{% if active_case.status == 'archived' %} open{% endif %}>
+        <summary>Đã lưu trữ ({{ archived_cases|length }})</summary>
+        <nav class="cw-case-list" aria-label="Vụ việc đã lưu trữ">
+          {% for item in archived_cases %}{{ case_link(item) }}{% endfor %}
+        </nav></details>
+      {% endif %}
+    </details>
+    <button type="button" class="cw-create-link" data-dialog-open="create-case-dialog"><span aria-hidden="true">+</span> Tạo vụ việc</button>
+  </aside>
+  <div class="cw-main">
+    {% if error %}<div class="alert error" role="alert">{{ error }}</div>
+    {% endif %}
+    <div class="cw-breadcrumb">Vụ việc <span aria-hidden="true">/</span> <strong>{{ active_case.name }}</strong></div>
+    <header class="cw-header">
+      <div>
+        <div class="cw-title-line">
+          <h2>{{ active_case.name }}</h2><span class="cw-status{% if active_case.status == 'archived' %} is-archived{% endif %}">{{ 'Đã lưu trữ' if active_case.status == 'archived' else 'Đang hoạt động' }}</span></div>
+        <div class="cw-meta"><code>{{ active_case.case_id }}</code><span>·</span><span>{{ evidences|length }} chứng cứ</span><span>·</span><span>{{ case_files|length }} tệp đính kèm</span></div>
+        {% if active_case.description %}<p class="cw-description">{{ active_case.description }}</p>
+        {% endif %}
       </div>
-    </form>
+      <div class="cw-header-actions">
+        <details class="cw-case-menu">
+          <summary aria-label="Tùy chọn vụ việc">•••</summary>
+          <div class="cw-menu-content">
+            <details class="cw-rename">
+              <summary>Đổi tên vụ việc</summary>
+              <form method="post" action="/cases/{{ active_case.case_id }}/rename">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <label for="case-rename">Tên vụ việc mới</label>
+                <input id="case-rename" name="name" value="{{ active_case.name }}" maxlength="120" required>
+                <button class="secondary" type="submit">Lưu</button></form></details>
+            <form method="post" action="/cases/{{ active_case.case_id }}/archive">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="restore" value="{{ 1 if active_case.status == 'archived' else 0 }}">
+              <button type="submit" class="link">{{ 'Khôi phục' if active_case.status == 'archived' else 'Lưu trữ vụ việc' }}</button></form>
+          </div></details>
+        {% if active_case.status != 'archived' %}<button type="button" class="cw-primary" data-dialog-open="add-evidence-dialog"><span aria-hidden="true">+</span> Thêm chứng cứ</button>
+        {% endif %}
+      </div>
+    </header>
+    {% if active_case.status == 'archived' %}<div class="cw-archive-notice">Vụ việc đã lưu trữ. Khôi phục để thêm hoặc xóa tệp và chứng cứ. <form method="post" action="/cases/{{ active_case.case_id }}/archive">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="restore" value="1">
+        <button class="link" type="submit">Khôi phục</button></form></div>
+    {% endif %}
+    <section class="cw-section" aria-labelledby="evidence-heading">
+      <div class="cw-section-heading">
+        <div><span class="cw-section-kicker">DỮ LIỆU ĐIỀU TRA</span>
+          <h3 id="evidence-heading">Chứng cứ <span class="cw-count">{{ evidences|length }}</span></h3>
+          <p>Ảnh đĩa và bộ nhớ đã đăng ký cho vụ việc này.</p></div>
+        {% if evidences %}<label class="cw-search" for="evidence-filter"><span class="visually-hidden">Tìm bằng chứng</span>
+          <input id="evidence-filter" type="search" data-evidence-filter placeholder="Tìm chứng cứ…" autocomplete="off" aria-controls="evidence-list" aria-describedby="evidence-filter-count"></label>
+        {% endif %}
+      </div>
+      {% if evidences %}
+      <p id="evidence-filter-count" class="muted small-note" role="status" aria-live="polite"></p>
+      <div class="table-wrap cw-table-wrap">
+        <table class="listing evidence-table cw-table" id="evidence-list">
+          <thead>
+            <tr>
+              <th>Tên chứng cứ</th>
+              <th>Loại</th>
+              <th>Dung lượng</th>
+              <th>Hệ thống tệp</th>
+              <th>Trạng thái</th>
+              <th></th></tr></thead>
+          <tbody>
+            {% for item in evidences %}<tr data-evidence-row data-search="{{ item.evidence_id }} {{ item.filename }} {{ item.format }} {{ item.layout.filesystem or '' }} {{ item.status }}">
+              <td data-label="Tên chứng cứ"><a class="cw-file-name" href="/evidence/{{ item.evidence_id }}">{{ item.filename }}</a><small class="cw-file-id">{{ item.evidence_id }}</small></td>
+              <td data-label="Loại">{{ item.format }}</td>
+              <td data-label="Dung lượng">{{ item.media_size|filesize }}</td>
+              <td data-label="Hệ thống tệp">{{ item.layout.filesystem or '—' }}</td>
+              <td data-label="Trạng thái"><span class="cw-row-status{% if item.status != 'ready' %} is-warning{% endif %}">{{ {'ready': 'Sẵn sàng', 'layout_error': 'Không nhận diện được hệ thống tệp', 'memory_format_unsupported': 'Định dạng bộ nhớ chưa hỗ trợ', 'registered': 'Đã đăng ký', 'pending': 'Đang chờ'}.get(item.status, item.status) }}</span></td>
+              <td><a class="cw-row-link" href="/evidence/{{ item.evidence_id }}">Mở <span aria-hidden="true">→</span></a></td></tr>
+            {% endfor %}
+          </tbody></table></div>
+      <p class="empty-filter-state" data-evidence-empty hidden>Không có bằng chứng khớp tìm kiếm.</p>
+      {% else %}
+      <div class="cw-empty"><span class="cw-empty-icon" aria-hidden="true">⌕</span>
+        <h4>Chưa có chứng cứ</h4>
+        <p>Thêm ảnh đĩa hoặc bộ nhớ để bắt đầu phân tích.</p>
+        {% if active_case.status != 'archived' %}<button type="button" class="cw-secondary" data-dialog-open="add-evidence-dialog">+ Thêm chứng cứ đầu tiên</button>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+    <section class="cw-section" id="case-files" aria-labelledby="case-files-heading">
+      <div class="cw-section-heading">
+        <div><span class="cw-section-kicker">TÀI LIỆU VỤ VIỆC</span>
+          <h3 id="case-files-heading">Tệp đính kèm <span class="cw-count">{{ case_files|length }}</span></h3>
+          <p>Tài liệu, tệp PCAP và các tệp liên quan khác.</p></div>
+        {% if active_case.status != 'archived' %}<button type="button" class="cw-text-action" data-dialog-open="add-evidence-dialog" data-import-choice="upload">+ Thêm tệp</button>
+        {% endif %}
+      </div>
+      {% if case_files %}
+      <div class="cw-file-filters" data-case-file-filters>
+        <label class="cw-file-search" for="case-file-search">Tìm tệp đính kèm
+          <input id="case-file-search" type="search" placeholder="Nhập tên tệp, .evtx, firewall hoặc SHA-256…" autocomplete="off" aria-controls="case-file-rows">
+        </label>
+        <button type="button" class="tree-btn" id="case-file-search-button" aria-controls="case-file-rows">Tìm</button>
+        <label for="case-file-type">Loại tệp
+          <select id="case-file-type" aria-controls="case-file-rows">
+            <option value="">Tất cả loại tệp</option>
+            <option value="evtx">Windows Event Log (.evtx)</option>
+            <option value="log">Log / văn bản</option>
+            <option value="pcap">PCAP / PCAPNG</option>
+            <option value="archive">Tệp nén</option>
+            <option value="other">Tệp khác</option>
+          </select>
+        </label>
+        <button type="button" class="tree-btn" id="case-file-clear" disabled>Xóa bộ lọc</button>
+        <p id="case-file-result-count" class="small-note muted" role="status" aria-live="polite">Hiển thị {{ case_files|length }} / {{ case_files|length }} tệp</p>
+      </div>
+      <div class="table-wrap cw-table-wrap">
+        <table class="listing cw-table">
+          <thead>
+            <tr>
+              <th>Tên tệp</th>
+              <th>Dung lượng</th>
+              <th>Đã thêm</th>
+              <th></th></tr></thead>
+          <tbody id="case-file-rows">
+            {% for file in case_files %}<tr data-case-file-name="{{ file.name }}" data-case-file-sha256="{{ file.sha256 }}">
+              <td data-label="Tên tệp"><a class="cw-file-name" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/preview">{{ file.name }}</a><small class="cw-file-id">SHA-256: {{ file.sha256 }}</small></td>
+              <td data-label="Dung lượng">{{ file.size|filesize }}</td>
+              <td data-label="Đã thêm">{{ file.added_at }}</td>
+              <td class="cw-file-actions"><a class="cw-row-link" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/preview">{{ 'Đọc sự kiện' if file.name.lower().endswith('.evtx') else ('Phân tích' if file.name.lower().endswith(('.pcap', '.pcapng')) else 'Xem') }}</a><a class="cw-row-link" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/download">Tải xuống</a>
+                {% if active_case.status != 'archived' %}<form method="post" action="/cases/{{ active_case.case_id }}/files/{{ file.id }}/delete" data-confirm="Xóa tệp này khỏi vụ việc?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="link">Xóa</button></form>
+                {% endif %}
+              </td></tr>
+            {% endfor %}
+          </tbody></table></div>
+      <p id="case-file-no-results" class="cw-file-no-results" hidden>Không tìm thấy tệp phù hợp. Thử từ khóa khác hoặc xóa bộ lọc.</p>
+      {% else %}
+      <div class="cw-attachment-empty"><span aria-hidden="true">＋</span>
+        <p>Chưa có tệp đính kèm.</p></div>
+      {% endif %}
+    </section>
   </div>
-  {% if case_files %}
-  <div class="table-wrap">
-    <table class="listing compact">
-      <thead><tr><th>Name</th><th>Size</th><th>Added</th><th>SHA-256</th><th></th></tr></thead>
-      <tbody>
-      {% for file in case_files %}
-        <tr><td class="name">{{ file.name }}</td><td>{{ file.size|filesize }}</td>
-          <td>{{ file.added_at }}</td><td><code>{{ file.sha256 }}</code></td>
-          <td class="entry-actions"><a class="tree-btn" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/preview">{{ 'Analyze' if file.name.lower().endswith(('.pcap', '.pcapng')) else 'Preview' }}</a>
-            <a class="tree-btn" href="/cases/{{ active_case.case_id }}/files/{{ file.id }}/download">Download</a>
-            <form method="post" action="/cases/{{ active_case.case_id }}/files/{{ file.id }}/delete" onsubmit="return confirm('Remove this file from the case?')">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="link">Remove</button>
-            </form></td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}<p class="muted small-note">No case files yet.</p>{% endif %}
-</section>
-
-<dialog id="evidence-picker" class="picker-dialog" aria-label="Select evidence file"
-        data-picker-dialog>
-  <div id="picker-content"
-       hx-get="/picker"
-       hx-trigger="load"
-       hx-swap="innerHTML">
-    <p class="muted small-note">Loading folders…</p>
+</div>
+<dialog id="create-case-dialog" class="cw-dialog" aria-labelledby="create-case-title">
+  <div class="cw-dialog-head">
+    <div><span class="cw-section-kicker">VỤ VIỆC MỚI</span>
+      <h2 id="create-case-title">Tạo vụ việc</h2>
+      <p>Đặt tên để bắt đầu một không gian điều tra mới.</p></div>
+    <button type="button" class="cw-close" data-dialog-close aria-label="Đóng">×</button></div>
+  <form class="cw-form" method="post" action="/cases" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="case-name">Tên vụ việc</label>
+    <input id="case-name" name="name" type="text" required maxlength="120" placeholder="Ví dụ: Điều tra máy trạm" autocomplete="off">
+    <div class="cw-dialog-actions">
+      <button type="button" class="cw-secondary" data-dialog-close>Hủy</button>
+      <button type="submit" class="cw-primary">Tạo vụ việc</button></div></form></dialog>
+{% if active_case.status != 'archived' %}
+<dialog id="add-evidence-dialog" class="cw-dialog cw-import-dialog" aria-labelledby="add-evidence-title">
+  <div class="cw-dialog-head">
+    <div><span class="cw-section-kicker">{{ active_case.name }}</span>
+      <h2 id="add-evidence-title">Thêm vào vụ việc</h2>
+      <p>Chọn cách thêm chứng cứ hoặc tệp đính kèm.</p></div>
+    <button type="button" class="cw-close" data-dialog-close aria-label="Đóng">×</button></div>
+  <div class="cw-import-options">
+    <details class="cw-import-option" data-import-option="evidence" open>
+      <summary><span class="cw-option-icon">◈</span><span><strong>Chứng cứ trên server</strong><small>Ảnh đĩa hoặc dump bộ nhớ</small></span></summary>
+      <form class="cw-form" method="post" action="/evidence" data-busy-form>
+        <input type="hidden" name="case_id" value="{{ active_case.case_id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="path">Đường dẫn tệp trên server</label>
+        <div class="cw-input-row">
+          <input id="path" name="path" type="text" required placeholder="/evidence/image.E01" autocomplete="off" spellcheck="false">
+          <button type="button" class="cw-secondary" data-picker-open aria-haspopup="dialog" aria-controls="evidence-picker">Duyệt…</button></div>
+        <label for="evidence-kind">Loại bằng chứng</label>
+        <select id="evidence-kind" name="evidence_kind">
+          <option value="auto">Tự nhận diện</option>
+          <option value="disk">Ảnh đĩa</option>
+          <option value="memory">Dump bộ nhớ</option></select>
+        <p class="cw-hint">Với raw memory không rõ định dạng, chọn Dump bộ nhớ.</p>
+        <details class="cw-roots">
+          <summary>Thư mục được phép</summary><ul>
+            {% for root in allowed_roots %}<li><code>{{ root }}</code></li>
+            {% endfor %}
+          </ul></details>
+        <button type="submit" class="cw-primary">Thêm chứng cứ</button></form></details>
+    <details class="cw-import-option" data-import-option="upload">
+      <summary><span class="cw-option-icon">↑</span><span><strong>Tải tệp từ máy của bạn</strong><small>Thêm tệp đính kèm vào vụ việc</small></span></summary>
+      <form class="cw-form" method="post" action="/cases/files/upload" enctype="multipart/form-data" data-busy-form>
+        <input type="hidden" name="case_id" value="{{ active_case.case_id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="case-upload">Chọn tệp</label>
+        <input id="case-upload" name="upload" type="file" required>
+        <button type="submit" class="cw-primary">Tải tệp lên</button></form></details>
+    <details class="cw-import-option" data-import-option="path">
+      <summary><span class="cw-option-icon">▤</span><span><strong>Tệp đính kèm trên server</strong><small>Chọn một tệp từ đường dẫn</small></span></summary>
+      <form class="cw-form" method="post" action="/cases/files/path" data-busy-form>
+        <input type="hidden" name="case_id" value="{{ active_case.case_id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="case-file-path">Đường dẫn tệp trên server</label>
+        <div class="cw-input-row">
+          <input id="case-file-path" name="path" type="text" required placeholder="Chọn tệp trong thư mục được phép">
+          <button type="button" class="cw-secondary" data-picker-open data-picker-kind="case" data-picker-target="case-file-path" aria-haspopup="dialog" aria-controls="evidence-picker">Duyệt…</button></div>
+        <button type="submit" class="cw-primary">Thêm tệp</button></form></details>
   </div>
 </dialog>
-
-{% if evidences %}
-<div class="section-heading">
-  <div>
-    <h2>Registered evidence</h2>
-    <p class="muted">{{ evidences|length }} available in this workspace</p>
-  </div>
-  <label class="evidence-filter-label" for="evidence-filter">
-    <span>Find evidence</span>
-    <input id="evidence-filter" type="search" data-evidence-filter
-           placeholder="Name, ID, format…" autocomplete="off"
-           aria-controls="evidence-list" aria-describedby="evidence-filter-count">
-  </label>
-</div>
-<p id="evidence-filter-count" class="muted small-note" role="status" aria-live="polite"></p>
-<div class="table-wrap evidence-table-wrap">
-  <table class="listing evidence-table" id="evidence-list">
-    <thead>
-      <tr>
-        <th>ID</th><th>File</th><th>Format</th><th>Media size</th>
-        <th>Filesystem</th><th>Scope</th><th>Status</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in evidences %}
-      <tr data-evidence-row data-search="{{ item.evidence_id }} {{ item.filename }} {{ item.format }} {{ item.layout.filesystem or '' }} {{ item.status }}">
-        <td data-label="ID"><code>{{ item.evidence_id }}</code></td>
-        <td data-label="File"><a class="evidence-link" href="/evidence/{{ item.evidence_id }}">{{ item.filename }}</a></td>
-        <td data-label="Format">{{ item.format }}</td>
-        <td data-label="Media size">{{ item.media_size|filesize }}</td>
-        <td data-label="Filesystem">{{ item.layout.filesystem or "unknown" }}</td>
-        <td data-label="Scope">{{ item.layout.scope }}</td>
-        <td data-label="Status"><span class="status-badge">{{ item.status }}</span></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-<p class="empty-filter-state" data-evidence-empty hidden>No evidence matches this search.</p>
-{% else %}
-<section class="empty-state" aria-labelledby="empty-heading">
-  <span class="empty-icon" aria-hidden="true">
-    <svg viewBox="0 0 24 24" width="24" height="24" fill="none">
-      <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z" stroke="currentColor" stroke-width="1.7"/>
-      <path d="m4.5 8 7.5 4 7.5-4M12 12v8.5" stroke="currentColor" stroke-width="1.7"/>
-    </svg>
-  </span>
-  <div>
-    <h2 id="empty-heading">No evidence registered</h2>
-    <p>Add an image above. It will appear here with its format, filesystem and processing status.</p>
-  </div>
-</section>
+<dialog id="evidence-picker" class="picker-dialog" aria-label="Chọn tệp" data-picker-dialog>
+  <div id="picker-content" hx-get="/picker" hx-trigger="load" hx-swap="innerHTML">
+    <p class="muted small-note">Đang tải thư mục…</p></div></dialog>
 {% endif %}
 {% endblock %}

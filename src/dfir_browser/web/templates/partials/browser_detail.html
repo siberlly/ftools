@@ -1,7 +1,7 @@
 <div class="detail-panel browser-detail" data-browser-detail="{{ record_type }}">
   <div class="detail-head">
-    <h3>{{ record_type|capitalize }} detail</h3>
-    <span class="badge kind">untrusted evidence data</span>
+    <h3>Chi tiết {{ record_type }}</h3>
+    <span class="badge kind">dữ liệu bằng chứng không đáng tin cậy</span>
   </div>
   <dl class="detail-grid">
     {% for key, value in detail.items() %}
@@ -10,7 +10,7 @@
     <dd>
       {% if key in ("url", "final_url", "referrer", "tab_url") %}
       <code class="browser-url">{{ value }}</code>
-      <button type="button" class="link" data-copy-value>Copy</button>
+      <button type="button" class="link" data-copy-value>Sao chép</button>
       {% elif key == "target_path" or key == "local_path" %}
       <code>{{ value }}</code>
       {% else %}
@@ -22,20 +22,19 @@
   </dl>
 
   {% if detail.url_chain %}
-  <h4>URL chain</h4>
+  <h4>Chuỗi URL</h4>
   <ol class="browser-chain small-note">
     {% for hop in detail.url_chain %}
     <li><code class="browser-url">{{ hop }}</code></li>
     {% endfor %}
   </ol>
   <p class="muted small-note">
-    Redirect chain recorded by the browser. URLs are untrusted evidence and
-    were not requested.
+    Chuỗi chuyển hướng được trình duyệt ghi lại. URL là bằng chứng không đáng tin cậy và không được yêu cầu.
   </p>
   {% endif %}
 
   {% if detail.warnings %}
-  <h4>Parser warnings</h4>
+  <h4>Cảnh báo bộ phân tích</h4>
   <ul class="small-note muted">
     {% for warning in detail.warnings %}<li>{{ warning }}</li>{% endfor %}
   </ul>

@@ -29,7 +29,7 @@ FIELDS = frozenset({
     "ip.src", "ip.dst", "ip.addr", "ip.proto", "ip.ttl", "ip.len", "ip.id",
     "ipv6.src", "ipv6.dst", "ipv6.addr", "ipv6.nxt", "ipv6.hlim", "ipv6.plen",
     "tcp.srcport", "tcp.dstport", "tcp.port", "tcp.seq", "tcp.ack", "tcp.len",
-    "tcp.window", "tcp.flags", "tcp.flags.syn", "tcp.flags.ack", "tcp.flags.fin",
+    "tcp.window", "tcp.payload", "tcp.payload_utf16le", "tcp.flags", "tcp.flags.syn", "tcp.flags.ack", "tcp.flags.fin",
     "tcp.flags.rst", "tcp.flags.psh", "tcp.flags.urg", "tcp.flags.ece",
     "tcp.flags.cwr",
     "udp.srcport", "udp.dstport", "udp.port", "udp.length", "udp.checksum",
@@ -393,6 +393,8 @@ def _context(frame: bytes, link_type: int, number: int, length: int, captured: i
         context["tcp.window"] = tcp.get("window", 0)
         payload = tcp.get("payload") or b""
         context["tcp.len"] = len(payload)
+        context["tcp.payload"] = payload.decode("latin-1")
+        context["tcp.payload_utf16le"] = [payload[alignment:].decode("utf-16-le", "replace") for alignment in (0, 1)]
         flags = {flag.upper() for flag in tcp.get("flags", [])}
         for flag, key in (("SYN", "syn"), ("ACK", "ack"), ("FIN", "fin"), ("RST", "rst"),
                           ("PSH", "psh"), ("URG", "urg"), ("ECE", "ece"), ("CWR", "cwr")):
@@ -446,4 +448,20 @@ def compile_filter(query: str):
     def predicate(frame: bytes, link_type: int, number: int, length: int, captured: int) -> bool:
         return _evaluate(tree, _context(frame, link_type, number, length, captured))
 
+    def constraints(node):
+        if node[0]=='and':return constraints(node[1])+constraints(node[2])
+        if node[0]=='bare' and node[1] in ('tcp','udp'):
+            return [('protocol=?',[node[1].upper()])]
+        if node[0]!='cmp':return []
+        _,field,operator,expected=node
+        if type(expected) is not int:return []
+        operators={'eq':'=','ne':'!=','lt':'<','gt':'>','le':'<=','ge':'>='}
+        if field=='frame.number' and operator in operators:
+            return [(f'number {operators[operator]} ?',[expected])]
+        if operator=='eq' and field in ('tcp.port','tcp.srcport','tcp.dstport','udp.port','udp.srcport','udp.dstport'):
+            protocol=field.split('.')[0].upper()
+            column='sport' if field.endswith('srcport') else 'dport' if field.endswith('dstport') else None
+            return [(f'(protocol=? AND {column}=?)',[protocol,expected])] if column else [('(protocol=? AND (sport=? OR dport=?))',[protocol,expected,expected])]
+        return []
+    predicate.index_constraints=constraints(tree)
     return predicate

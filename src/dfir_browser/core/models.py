@@ -86,6 +86,9 @@ class EvidenceRecord:
     status: str
     case_id: str = "case01"
     warnings: list[str] = field(default_factory=list)
+    tool_versions: dict[str, str | None] = field(default_factory=dict)
+    last_verification: dict[str, Any] | None = None
+    evidence_kind: str = "disk"
 
     @property
     def source_mtime_iso(self) -> str | None:
@@ -138,6 +141,16 @@ class EvidenceRecord:
             status=str(data.get("status", "unknown")),
             case_id=str(data.get("case_id") or "case01"),
             warnings=list(data.get("warnings") or []),
+            tool_versions=dict(data.get("tool_versions") or {}),
+            last_verification=(
+                dict(data["last_verification"])
+                if isinstance(data.get("last_verification"), dict)
+                else None
+            ),
+            evidence_kind=str(
+                data.get("evidence_kind")
+                or ("memory" if data.get("format") == "memory" else "disk")
+            ),
         )
 
 
@@ -160,6 +173,7 @@ class DirEntry:
     basename: str | None = None
     extension: str | None = None
     fls_type: str | None = None
+    entry_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

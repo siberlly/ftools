@@ -66,6 +66,34 @@ def test_get_file_triage_cache(services) -> None:
     assert payload["job"]["cached_from_job_id"] == first["job_id"]
 
 
+def test_triage_sections_have_independent_pagination(services):
+    built,record,identifier=services
+    started=mcp_server.start_file_triage(EVIDENCE,identifier)
+    job=wait_job(built,started['job_id'])
+    strings=mcp_server.get_file_triage(job.job_id,section='strings',strings_page_size=2)
+    assert len(strings['data']['items'])==2
+    assert strings['pagination']['next']=={'strings_page':2}
+    findings=mcp_server.get_file_triage(job.job_id,section='findings',findings_page_size=1)
+    assert len(findings['data']['items'])<=1
+    assert findings['pagination']['next']=={'findings_page':2}
+    overview=mcp_server.get_file_triage(job.job_id)
+    assert overview['sections']['strings']['request']['arguments']['arguments']['section']=='strings'
+
+
+def test_get_file_triage_filters_strings_and_pages_all_stored_findings(services):
+    from dfir_browser.core.triage_models import TriageFinding
+    built,record,entry_id=services
+    started=mcp_server.start_file_triage(EVIDENCE,entry_id)
+    job=wait_job(built,started["job_id"])
+    built.triage.store.insert_findings(job.job_id,[TriageFinding(category="upgrade_test",value=str(i),
+        encoding="ascii",offset=i,rule_id="test",reason="test pagination") for i in range(230)])
+    filtered=mcp_server.get_file_triage(job.job_id,strings_query="not-present-unique-term",findings_category="upgrade_test",findings_page=3,findings_page_size=100)
+    assert filtered["strings"]["total"]==0
+    assert filtered["findings_pagination"]["total"]==230
+    assert len(filtered["findings"])==30
+    assert filtered["findings"][0]["value"]=="200"
+
+
 def test_start_triage_invalid_ids(services) -> None:
     built, record, entry_id = services
     with pytest.raises(Exception) as excinfo:

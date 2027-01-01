@@ -9,6 +9,9 @@ from typing import Any, Sequence
 from .errors import DFIRError
 
 EVIDENCE_EXTENSIONS = {".e01", ".raw", ".img", ".ad1"}
+MEMORY_EXTENSIONS = {".raw", ".mem", ".dmp", ".vmem", ".img", ".lime", ".elf"}
+NETWORK_EXTENSIONS = {".pcap", ".pcapng", ".cap"}
+ACCEPTED_EVIDENCE_EXTENSIONS = EVIDENCE_EXTENSIONS | MEMORY_EXTENSIONS
 EVIDENCE_ID_RE = re.compile(r"^ev_[0-9a-f]{12}$")
 CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 INODE_RE = re.compile(r"^(?:0|[1-9][0-9]{0,14})$")
@@ -151,7 +154,7 @@ class SecurityPolicy:
                 if not is_file:
                     continue
                 suffix = Path(entry.name).suffix.lower()
-                if evidence_only and not show_all_files and suffix not in EVIDENCE_EXTENSIONS:
+                if evidence_only and not show_all_files and suffix not in ACCEPTED_EVIDENCE_EXTENSIONS:
                     continue
                 try:
                     size = entry.stat(follow_symlinks=False).st_size
@@ -201,9 +204,15 @@ class SecurityPolicy:
             raise PolicyError("evidence path must point to a regular file")
         if resolved.suffix.lower() == ".ad2" or resolved.suffix.lower() in {".ad3", ".ad4"}:
             raise PolicyError("register the primary .ad1 segment, not a continuation segment")
-        if resolved.suffix.lower() not in EVIDENCE_EXTENSIONS:
+        if resolved.suffix.lower() not in ACCEPTED_EVIDENCE_EXTENSIONS:
+            if resolved.suffix.lower() in NETWORK_EXTENSIONS:
+                raise PolicyError(
+                    "network captures are handled as case files (PCAP analysis), "
+                    "not registered as disk/memory evidence"
+                )
             raise PolicyError(
-                "unsupported evidence extension; expected .E01, .raw, .img or .ad1"
+                "unsupported evidence extension; expected .E01, .raw, .img, .ad1 "
+                "or a memory dump extension (.mem, .dmp, .vmem, .lime, .elf)"
             )
         if not self._within_allowed_roots(resolved):
             roots = ", ".join(str(root) for root in self.allowed_roots)

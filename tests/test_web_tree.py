@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dfir_browser.core.config import Settings
+from dfir_browser.core.index_models import INDEX_SCHEMA_VERSION
 from dfir_browser.core.index_store import IndexStore
 from dfir_browser.core.models import EvidenceRecord, Layout
 from dfir_browser.core.services import build_services
@@ -83,7 +84,7 @@ def install_index(tmp_path: Path, rows) -> Path:
             "filesystem": "NTFS",
             "offset_sectors": 0,
             "fls_version": "",
-            "index_schema_version": 3,
+            "index_schema_version": INDEX_SCHEMA_VERSION,
             "scanner_version": SCANNER,
         },
         "2020-01-01T00:00:00Z",
@@ -136,6 +137,23 @@ def root_children(client) -> dict:
     return response.json()
 
 
+def test_tree_path_completion_and_navigation_endpoint(client) -> None:
+    url = f"/evidence/{EVIDENCE}/tree/path"
+    completion = client.get(url, params={"path": "/us"})
+    assert completion.status_code == 200
+    assert completion.json()["suggestions"][0]["path"] == "/Users/"
+    resolved = client.get(url, params={"path": "C:\\Users\\Public", "complete": "false"})
+    assert resolved.status_code == 200
+    data = resolved.json()
+    assert data["ok"] and data["entry_id"] > 0
+    assert data["path"] == "/Users/Public/"
+    assert client.get(url, params={"path": "/", "complete": "false"}).json()["entry_id"] == 0
+    missing = client.get(url, params={"path": "/not-in-image", "complete": "false"})
+    assert missing.status_code == 400
+    assert missing.json()["ok"] is False
+    assert client.get(url, params={"path": "x" * 4097}).status_code == 422
+
+
 def child_id(client, name: str) -> int:
     response = client.get(f"/evidence/{EVIDENCE}/tree/children?parent_id=0")
     payload = response.json()
@@ -149,12 +167,12 @@ def test_tree_page_has_aria_tree_structure(client) -> None:
     assert 'role="group"' in html
     assert 'role="toolbar"' in html
     assert 'aria-expanded="true"' in html
-    assert "Filter tree" in html
-    assert "Collapse all" in html
-    assert "Go to root" in html
-    assert "Show deleted entries" in html
-    assert "Directories only" in html
-    assert 'aria-label="Evidence filesystem tree"' in html
+    assert "Lọc cây" in html
+    assert "Thu gọn tất cả" in html
+    assert "Về gốc" in html
+    assert "Hiện mục đã xóa" in html
+    assert "Chỉ thư mục" in html
+    assert 'aria-label="Cây hệ thống tệp bằng chứng"' in html
 
 
 def test_children_json_only_direct_children(client) -> None:
@@ -245,7 +263,7 @@ def test_file_panel_shows_metadata_and_extract(client) -> None:
     assert sysinternals["deleted"] is True
     panel = client.get(f"/evidence/{EVIDENCE}/entry/{sysinternals['entry_id']}")
     assert panel.status_code == 200
-    assert "Untrusted evidence file" in panel.text
+    assert "Tệp bằng chứng không đáng tin cậy" in panel.text
     assert "Users/Public/Downloads/SysInternals.exe" in panel.text
     assert "csrf_token" in panel.text
 
@@ -298,7 +316,7 @@ def test_invalid_and_foreign_entry_ids_rejected(client) -> None:
     assert missing.json()["error"]["code"] == "entry_not_found"
     panel = client.get(f"/evidence/{EVIDENCE}/entry/999999")
     assert panel.status_code == 404
-    assert "Could not load" in panel.text
+    assert "Không thể tải" in panel.text
 
 
 def test_non_directory_parent_is_rejected(client) -> None:
@@ -354,6 +372,26 @@ def test_tablist_has_aria_tab_roles(client) -> None:
     assert 'aria-selected="true"' in html
     assert 'aria-controls="tab-content"' in html
     assert 'tabindex="-1"' in html
+    assert 'class="workspace-tab-layout"' in html
+    assert 'class="workspace-tab-main"' in html
+    # Existing tab order is preserved.
+    labels = [
+        'id="tab-tree"',
+        'id="tab-search"',
+        'id="tab-timeline"',
+        'id="tab-entries"',
+        'id="tab-deleted"',
+        'id="tab-registry"',
+        'id="tab-event-logs"',
+        'id="tab-shellbags"',
+        'id="tab-browser"',
+    ]
+    positions = [html.index(label) for label in labels]
+    assert positions == sorted(positions)
+    css = (Path(__file__).resolve().parents[1] / "src/dfir_browser/web/static/redesign.css").read_text()
+    assert ".workspace-tab-layout {" in css
+    assert "grid-template-columns: minmax(184px, 220px) minmax(0, 1fr);" in css
+    assert ".workspace-tab-layout > .tabs," in css
 
 
 def test_tree_unavailable_when_index_not_ready(tmp_path) -> None:
@@ -373,7 +411,7 @@ def test_tree_unavailable_when_index_not_ready(tmp_path) -> None:
         }
         panel = test_client.get(f"/evidence/{EVIDENCE}/tree")
         assert panel.status_code == 200
-        assert "Filesystem index required" in panel.text
+        assert "Cần index hệ thống tệp" in panel.text
     services.cleanup()
 
 
@@ -456,11 +494,44 @@ def test_tabpanel_labels_follow_active_tab_contract(client) -> None:
 
 def test_workspace_precedes_details_and_drops_duplicate_shortcuts(client) -> None:
     html = client.get(f"/evidence/{EVIDENCE}").text
-    assert html.index("Investigation workspace") < html.index("Evidence details")
+    assert html.index("Không gian phân tích") < html.index("Chi tiết bằng chứng")
     assert "workspace-shortcuts" not in html
     assert "data-workspace-open-tab" not in html
     assert '<details class="index-diagnostics">' in html
     assert '<details class="index-diagnostics" open' not in html
+
+
+def test_analysis_tool_can_be_linked_and_restored_on_reload(client) -> None:
+    html = client.get(f"/evidence/{EVIDENCE}?view=registry").text
+    registry_tab = re.search(r'<button\b[^>]*id="tab-registry"[^>]*>', html, re.S)
+    assert registry_tab and 'aria-selected="true"' in registry_tab.group()
+    tree_tab = re.search(r'<button\b[^>]*id="tab-tree"[^>]*>', html, re.S)
+    assert tree_tab and 'aria-selected="false"' in tree_tab.group()
+    assert 'aria-labelledby="tab-registry"' in html
+    assert f'hx-get="/evidence/{EVIDENCE}/registry"' in html
+    assert client.get(f"/evidence/{EVIDENCE}?view=unknown").status_code == 400
+
+
+def test_successful_mount_notices_do_not_mask_real_warnings() -> None:
+    from dfir_browser.web.presentation import evidence_notices
+
+    record = make_record()
+    record.exposure_mode = "managed"
+    record.layout.scope = "partition"
+    record.warnings = [
+        "created managed read-only EWF exposure /var/mounts/ewf1 with ewfmount",
+        "whole-disk image: no filesystem at sector 0; a partition table with 1 "
+        "data partition(s) was found, so the layout detector will select the data partition",
+        "Source hash mismatch: evidence changed",
+    ]
+    notices = evidence_notices(record)
+    assert len(notices["evidence_info_notices"]) == 2
+    assert notices["evidence_warning_notices"] == ["Source hash mismatch: evidence changed"]
+    assert [item["detail"] for item in notices["evidence_info_notices"]] == record.warnings[:2]
+    # A stale diagnostic must not advertise successful access under another mode.
+    record.exposure_mode = "unavailable"
+    record.layout.scope = "unknown"
+    assert evidence_notices(record)["evidence_warning_notices"] == record.warnings
 
 
 def test_single_tab_row_orders_browse_search_timeline(client) -> None:
@@ -538,3 +609,44 @@ def test_tree_children_cache_key_includes_page_size(client) -> None:
     """
     script = client.get("/static/tree.js").text
     assert 'var key = id + ":" + page + ":" + pageSize;' in script
+
+
+def test_tree_root_kind_and_root_panel_use_actual_filesystem(client) -> None:
+    services = client.app.state.services
+    record = services.evidence.get(EVIDENCE)
+    record.layout = Layout(
+        scope="partition",
+        filesystem="Ext4",
+        offset_sectors=2048,
+        method="mmls+fsstat",
+        details={
+            "root_inode": 2,
+            "partition_slot": 2,
+            "selected_partition": {
+                "slot": 2, "filesystem": "Ext4", "start_sectors": 2048,
+            },
+            "partition_candidates": [
+                {"slot": 1, "filesystem": "FAT32", "selected": False},
+                {"slot": 2, "filesystem": "Ext4", "selected": True},
+            ],
+        },
+    )
+    services.evidence.registry.upsert(record.to_dict())
+    connection = sqlite3.connect(services.settings.index_database())
+    try:
+        connection.execute(
+            "UPDATE evidence_indexes SET filesystem='Ext4', offset_sectors=2048"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    page = client.get(f"/evidence/{EVIDENCE}/tree")
+    assert page.status_code == 200
+    assert "Ext4 · partition slot 2" in page.text
+    assert "NTFS volume" not in page.text
+    panel = client.get(f"/evidence/{EVIDENCE}/entry/0")
+    assert panel.status_code == 200
+    assert "Ext4 volume" in panel.text
+    summary = client.get(f"/evidence/{EVIDENCE}")
+    assert "Phạm vi phân tích." in summary.text
+    assert "Chỉ phân vùng đã chọn" in summary.text

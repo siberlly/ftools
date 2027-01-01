@@ -72,7 +72,7 @@ def test_ad1_fixture_end_to_end(tmp_path: Path) -> None:
         with TestClient(create_app(settings, services)) as client:
             landing = client.get("/")
             csrf = re.search(r'name="csrf_token" value="([^\"]+)"', landing.text).group(1)
-            registration = client.post("/evidence", data={"path": str(primary), "csrf_token": csrf})
+            registration = client.post("/evidence", data={"path": str(primary), "csrf_token": csrf, "case_id": "case01"})
             assert registration.status_code == 200
             assert record.evidence_id in registration.text
             page = client.get(f"/evidence/{record.evidence_id}?entry=0")

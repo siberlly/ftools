@@ -87,12 +87,18 @@ def test_credential_reveal_local_only_and_redacted_by_default(tmp_path):
             listing = client.get(base + "/credentials").json()
             assert "hunter2" not in client.get(base + "/credentials").text
             assert "hunter2" not in str(listing)
-            # The default test client is loopback, so reveal is permitted but explicit.
-            revealed = client.get(base + "/credentials/1")
+            # The default test client is loopback, but reveal requires explicit confirmation.
+            unconfirmed = client.get(base + "/credentials/1")
+            assert unconfirmed.status_code == 400
+            assert "confirm=1" in unconfirmed.json()["error"]
+            revealed = client.get(base + "/credentials/1", params={"confirm": 1})
             assert revealed.status_code == 200
             assert revealed.headers["cache-control"] == "no-store"
             assert revealed.json()["secret"] in {"hunter2", "s3cret", "fr4nk"} or \
                 revealed.json()["secret"]
+            audit_text = services.settings.audit_file().read_text(encoding="utf-8")
+            assert "pcap_credential_reveal" in audit_text
+            assert "hunter2" not in audit_text
     finally:
         services.cleanup()
 

@@ -175,6 +175,7 @@
         if (action === "collapse-all") self.collapseAll();
         else if (action === "root") self.goToRoot();
         else if (action === "toggle-sidebar") self.toggleSidebar(btn);
+        else if (action === "expand-workspace") self.toggleExpanded(btn);
       });
     });
     if (this.filterInput) {
@@ -202,7 +203,18 @@
     var pane = this.root.querySelector("#tree-pane");
     if (!pane) return;
     var hidden = pane.classList.toggle("tree-pane-hidden");
+    var split = this.root.querySelector("[data-tree-split]");
+    if (split) split.classList.toggle("tree-sidebar-hidden", hidden);
     button.setAttribute("aria-expanded", hidden ? "false" : "true");
+  };
+
+  Tree.prototype.toggleExpanded = function (button, expanded) {
+    var active = expanded === undefined ? !this.root.classList.contains("tree-expanded") : expanded;
+    this.root.classList.toggle("tree-expanded", active);
+    document.body.classList.toggle("tree-focus-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.textContent = active ? "Thu nhỏ vùng duyệt" : "Mở rộng vùng duyệt";
+    button.focus({ preventScroll: true });
   };
 
   Tree.prototype.bindSplitter = function () {
@@ -215,6 +227,7 @@
     var DETAIL_MIN = 320;
     var STEP = 24;
     var widthKey = this.stateKey + ".width";
+    var preferredWidth = null;
     function limits() {
       var available = split.clientWidth || 0;
       var gutter = resizer.getBoundingClientRect().width || 10;
@@ -228,6 +241,7 @@
       resizer.setAttribute("aria-valuemax", String(bounds.max));
       resizer.setAttribute("aria-valuenow", String(value));
       if (!persist) return;
+      preferredWidth = value;
       var store = self.storage();
       if (!store) return;
       try {
@@ -257,7 +271,19 @@
         stored = null;
       }
     }
-    setWidth(Number.isInteger(stored) && stored > 0 ? stored : currentWidth(), false);
+    preferredWidth = Number.isInteger(stored) && stored > 0 ? stored : null;
+    setWidth(preferredWidth || currentWidth(), false);
+    if (typeof ResizeObserver !== "undefined") {
+      var lastWidth = split.clientWidth;
+      var observer = new ResizeObserver(function () {
+        if (!self.alive()) { observer.disconnect(); return; }
+        var available = split.clientWidth;
+        if (available === lastWidth) return;
+        lastWidth = available;
+        setWidth(preferredWidth || available * 0.58, false);
+      });
+      observer.observe(split);
+    }
 
     var dragging = false;
     function finishDrag() {
@@ -458,7 +484,7 @@
 
   Tree.prototype.goToRoot = function () {
     var self = this;
-    this.openNode(0).then(function () {
+    return this.openNode(0).then(function () {
       self.selectNode(0, { scroll: true, panel: true });
     });
   };
@@ -512,7 +538,7 @@
     if (group && page === 1) {
       group.setAttribute("aria-busy", "true");
       group.textContent = "";
-      group.appendChild(el("div", "tree-loading", "Loading children…"));
+      group.appendChild(el("div", "tree-loading", "Đang tải mục con…"));
     }
     var promise = this.fetchChildren(id, page, pageSize)
       .then(function (data) {
@@ -526,7 +552,7 @@
           group.textContent = "";
           var box = el("div", "tree-error");
           box.setAttribute("role", "alert");
-          box.appendChild(el("strong", null, "Could not load children."));
+          box.appendChild(el("strong", null, "Không thể tải mục con."));
           box.appendChild(el("p", null, err.message));
           var retry = el("button", "tree-btn", "Retry");
           retry.type = "button";
@@ -579,7 +605,7 @@
       var nextPage = Math.floor(loadedCount / pageSize) + 1;
       more.addEventListener("click", function () {
         more.disabled = true;
-        more.textContent = "Loading…";
+        more.textContent = "Đang tải…";
         this.loadChildren(id, {
           page: nextPage,
           pageSize: pageSize,
@@ -654,7 +680,22 @@
       (child.mft === null || child.mft === undefined ? "unknown" : child.mft) +
       "\nStatus: " +
       statusOf(child);
-    row.appendChild(name);
+    var label = el("span", "tree-entry-label");
+    label.appendChild(name);
+    var facts = [type === "directory" ? "Thư mục" : "Tệp"];
+    if (type === "file" && typeof child.size === "number" && child.size >= 0) {
+      var units = ["B", "KiB", "MiB", "GiB", "TiB"];
+      var unit = Math.min(Math.floor(Math.log(Math.max(child.size, 1)) / Math.log(1024)), units.length - 1);
+      facts.push((child.size / Math.pow(1024, unit)).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) + " " + units[unit]);
+    }
+    if (child.modified_time) {
+      var modified = new Date(child.modified_time);
+      facts.push("Sửa: " + (Number.isNaN(modified.getTime()) ? child.modified_time :
+        modified.toLocaleString("vi-VN", { timeZone: "UTC", hour12: false }) + " UTC"));
+    }
+    if (child.mft !== null && child.mft !== undefined) facts.push("MFT " + child.mft);
+    label.appendChild(el("small", "tree-entry-meta", facts.join(" · ")));
+    row.appendChild(label);
 
     var badges = el("span", "tree-badges");
     badges.appendChild(
@@ -760,7 +801,7 @@
     var empty = this.tree.querySelector("[data-tree-filter-empty]");
     if (filter && visible === 0) {
       if (!empty) {
-        empty = el("div", "tree-empty", "No loaded nodes match this filter.");
+        empty = el("div", "tree-empty", "Không có nút đã tải nào khớp bộ lọc.");
         empty.setAttribute("data-tree-filter-empty", "");
         this.tree.appendChild(empty);
       }
@@ -770,6 +811,11 @@
   };
 
   Tree.prototype.updateBreadcrumb = function (node) {
+    var pathInput = this.root.querySelector("[data-tree-path-input]");
+    if (pathInput && document.activeElement !== pathInput) {
+      var path = node.getAttribute("data-path") || "";
+      pathInput.value = "/" + path + (path && node.getAttribute("data-entry-type") === "directory" ? "/" : "");
+    }
     if (!this.breadcrumb) return;
     var chain = [];
     var current = node;
@@ -816,6 +862,14 @@
       container.scrollTop -= boxRect.top - rowRect.top + 6;
     } else if (rowRect.bottom > boxRect.bottom) {
       container.scrollTop += rowRect.bottom - boxRect.bottom + 6;
+    }
+    // Reveal the leading edge, never jump to the far end of a long filename.
+    var lead = row.querySelector("[data-tree-name]") || row;
+    var leadRect = lead.getBoundingClientRect();
+    if (leadRect.left < boxRect.left + 8) {
+      container.scrollLeft -= boxRect.left + 8 - leadRect.left;
+    } else if (leadRect.left + 100 > boxRect.right) {
+      container.scrollLeft += leadRect.left - boxRect.left - 24;
     }
   };
 
@@ -897,7 +951,7 @@
         self.detail.textContent = "";
         var box = el("div", "tree-error");
         box.setAttribute("role", "alert");
-        box.appendChild(el("strong", null, "Could not load node details."));
+        box.appendChild(el("strong", null, "Không thể tải chi tiết nút."));
         box.appendChild(el("p", null, err.message));
         var retry = el("button", "tree-btn", "Retry");
         retry.type = "button";
@@ -1003,7 +1057,7 @@
         return response.json().then(function (data) {
           if (!response.ok || !data.ok) {
             throw new Error(
-              (data.error && data.error.message) || "reveal failed"
+              (data.error && data.error.message) || "hiển thị thất bại"
             );
           }
           return data;
@@ -1018,7 +1072,7 @@
               return self.ensureChildLoaded(
                 step.parent_id,
                 step.child_id,
-                step.page,
+                self.includeDeleted && !self.directoriesOnly ? step.page : 1,
                 step.page_size
               );
             });
@@ -1055,7 +1109,7 @@
         });
       })
       .catch(function (err) {
-        self.clearPanel("Could not reveal entry: " + err.message);
+        self.clearPanel("Không thể hiển thị mục: " + err.message);
       });
   };
 
@@ -1164,6 +1218,9 @@
   };
 
   function boot() {
+    if (!document.querySelector(".tree-explorer.tree-expanded")) {
+      document.body.classList.remove("tree-focus-active");
+    }
     document.querySelectorAll(".tree-explorer").forEach(function (root) {
       if (root.dataset.treeBooted === "1") return;
       root.dataset.treeBooted = "1";
@@ -1178,6 +1235,15 @@
   }
   document.addEventListener("htmx:afterSwap", boot);
   document.addEventListener("htmx:afterSettle", boot);
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    var root = document.querySelector(".tree-explorer.tree-expanded");
+    var button = root && root.querySelector('[data-tree-action="expand-workspace"]');
+    if (root && button && root.__dfirTree) {
+      root.__dfirTree.toggleExpanded(button, false);
+      event.preventDefault();
+    }
+  });
 })();
 
 /* ARIA tablist with roving tabindex for the browser views. */
@@ -1226,8 +1292,9 @@
       });
       tab.addEventListener("keydown", function (event) {
         var next = null;
-        if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-        else if (event.key === "ArrowLeft") {
+        if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+          next = tabs[(index + 1) % tabs.length];
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
           next = tabs[(index - 1 + tabs.length) % tabs.length];
         } else if (event.key === "Home") next = tabs[0];
         else if (event.key === "End") next = tabs[tabs.length - 1];
@@ -1262,7 +1329,7 @@
       target.setAttribute("aria-busy", "true");
       var status = document.querySelector("[data-view-loading]");
       if (status) {
-        status.textContent = "Loading view…";
+        status.textContent = "Đang tải nội dung…";
         status.hidden = false;
       }
     }
@@ -1282,7 +1349,7 @@
       var status = document.querySelector("[data-view-loading]");
       if (status) {
         status.hidden = false;
-        status.textContent = "Could not load this view. Select the tab to retry.";
+        status.textContent = "Không thể tải nội dung này. Chọn lại tab để thử lại.";
       }
     }
   });

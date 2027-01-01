@@ -16,7 +16,7 @@
 <div class="table-wrap">
 <table class="listing compact shellbags-tree-table">
   <thead>
-    <tr><th>Name</th><th>Type</th><th>Last write (UTC)</th><th>Details</th></tr>
+    <tr><th>Tên</th><th>Loại</th><th>Ghi lần cuối (UTC)</th><th>Chi tiết</th></tr>
   </thead>
   <tbody>
     {% for item in tree["items"] %}
@@ -29,7 +29,7 @@
         {% else %}
         <span class="muted">(unnamed {{ item.type_name }})</span>
         {% endif %}
-        {% if item.is_device %}<span class="badge kind">device</span>{% endif %}
+        {% if item.is_device %}<span class="badge kind">thiết bị</span>{% endif %}
       </td>
       <td class="small-note">
         {{ item.type_name }}
@@ -40,7 +40,7 @@
       <td class="nowrap">
         <button type="button" class="link"
                 hx-get="/shellbags/nodes/{{ item.node_id }}"
-                hx-target="#shellbags-detail" hx-swap="innerHTML">Inspect</button>
+                hx-target="#shellbags-detail" hx-swap="innerHTML">Xem chi tiết</button>
       </td>
     </tr>
     {% endfor %}

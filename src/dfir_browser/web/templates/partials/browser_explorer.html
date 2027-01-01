@@ -1,22 +1,22 @@
-<div class="browser-explorer" data-browser-explorer data-artifact-id="{{ artifact.artifact_id }}" data-evidence-id="{{ record.evidence_id }}">
+<div class="browser-explorer" data-browser-explorer data-artifact-id="{{ artifact.artifact_id }}" data-evidence-id="{{ record.evidence_id }}" data-default-tab="{{ default_tab }}">
   <div class="detail-head">
-    <h2>Browser artifacts · {{ artifact.browser }}</h2>
+    <h2>Artifact trình duyệt · {{ artifact.browser }}</h2>
     <span class="muted">{{ artifact.filename }}</span>
     <span class="badge {% if artifact.status == 'ready' %}ok{% elif artifact.status == 'partial' %}unalloc{% else %}kind{% endif %}">{{ artifact.status }}</span>
   </div>
   <div class="browser-explorer-toolbar">
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ record.evidence_id }}/browser"
-            hx-target="#tab-content" hx-swap="innerHTML">← All browser artifacts</button>
-    <span class="muted small-note">{{ artifact.records_indexed }} indexed / {{ artifact.records_seen }} seen</span>
-    {% if artifact.parse_errors %}<span class="badge unalloc">{{ artifact.parse_errors }} parse error(s)</span>{% endif %}
+            hx-target="#tab-content" hx-swap="innerHTML">← Tất cả artifact trình duyệt</button>
+    <span class="muted small-note">{{ artifact.records_indexed }} đã index / {{ artifact.records_seen }} đã thấy</span>
+    {% if artifact.parse_errors %}<span class="badge unalloc">{{ artifact.parse_errors }} lỗi phân tích</span>{% endif %}
   </div>
   <details class="browser-provenance">
-    <summary>Artifact source and index details</summary>
+    <summary>Nguồn artifact và chi tiết index</summary>
     <dl class="browser-facts">
-      <dt>Evidence path</dt><dd><code>{{ artifact.evidence_path }}</code></dd>
-      <dt>Parser</dt><dd>{{ artifact.backend }} · schema v{{ artifact.schema_version }}</dd>
-      <dt>Artifact ID</dt><dd><code>{{ artifact.artifact_id }}</code></dd>
+      <dt>Đường dẫn bằng chứng</dt><dd><code>{{ artifact.evidence_path }}</code></dd>
+      <dt>Bộ phân tích</dt><dd>{{ artifact.backend }} · schema v{{ artifact.schema_version }}</dd>
+      <dt>ID artifact</dt><dd><code>{{ artifact.artifact_id }}</code></dd>
     </dl>
   </details>
   {% if artifact.warnings %}
@@ -25,48 +25,60 @@
   </ul>
   {% endif %}
 
-  <div class="browser-summary-slot"
-       hx-get="/evidence/{{ record.evidence_id }}/browser/summary?artifact_id={{ artifact.artifact_id }}"
-       hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted">Loading activity summary…</p>
-  </div>
+  <details class="browser-summary-details">
+    <summary>Tóm tắt hoạt động <span class="muted small-note">({{ tab_counts.downloads }} tải xuống · {{ tab_counts.history }} lượt truy cập · {{ tab_counts.cache }} cache · {{ tab_counts.profiles }} hồ sơ)</span></summary>
+    <div class="browser-summary-slot"
+         hx-get="/evidence/{{ record.evidence_id }}/browser/summary?artifact_id={{ artifact.artifact_id }}"
+         hx-trigger="load" hx-swap="innerHTML">
+      <p class="muted">Đang tải tóm tắt hoạt động…</p>
+    </div>
+  </details>
+  {% if firefox_downloads_note %}<p class="muted small-note">{{ firefox_downloads_note }}</p>{% endif %}
 
-  <div class="browser-views" role="tablist" aria-label="Browser record views" data-browser-tablist>
-    <button type="button" role="tab" id="btab-downloads" class="tab active"
-            aria-selected="true" aria-controls="browser-records" tabindex="0"
-            data-browser-tab="downloads">Downloads</button>
-    <button type="button" role="tab" id="btab-history" class="tab"
-            aria-selected="false" aria-controls="browser-records" tabindex="-1"
-            data-browser-tab="history">History</button>
-    <button type="button" role="tab" id="btab-cache" class="tab"
-            aria-selected="false" aria-controls="browser-records" tabindex="-1"
-            data-browser-tab="cache">Cache</button>
-    <button type="button" role="tab" id="btab-profiles" class="tab"
-            aria-selected="false" aria-controls="browser-records" tabindex="-1"
-            data-browser-tab="profiles">Profiles</button>
+  <div class="workspace-tab-layout browser-workspace-layout">
+  <div class="browser-views" role="tablist" aria-label="Các mục bản ghi trình duyệt" data-browser-tablist>
+    <button type="button" role="tab" id="btab-downloads" class="tab{% if default_tab == 'downloads' %} active{% endif %}"
+            aria-selected="{{ 'true' if default_tab == 'downloads' else 'false' }}" aria-controls="browser-records"
+            tabindex="{{ '0' if default_tab == 'downloads' else '-1' }}"
+            data-browser-tab="downloads" data-tab-state="{{ tab_states.downloads }}">Tải xuống ({{ tab_counts.downloads }})</button>
+    <button type="button" role="tab" id="btab-history" class="tab{% if default_tab == 'history' %} active{% endif %}"
+            aria-selected="{{ 'true' if default_tab == 'history' else 'false' }}" aria-controls="browser-records"
+            tabindex="{{ '0' if default_tab == 'history' else '-1' }}"
+            data-browser-tab="history" data-tab-state="{{ tab_states.history }}">Lịch sử ({{ tab_counts.history }})</button>
+    <button type="button" role="tab" id="btab-cache" class="tab{% if default_tab == 'cache' %} active{% endif %}"
+            aria-selected="{{ 'true' if default_tab == 'cache' else 'false' }}" aria-controls="browser-records"
+            tabindex="{{ '0' if default_tab == 'cache' else '-1' }}"
+            data-browser-tab="cache" data-tab-state="{{ tab_states.cache }}">Cache ({{ tab_counts.cache }})</button>
+    <button type="button" role="tab" id="btab-profiles" class="tab{% if default_tab == 'profiles' %} active{% endif %}"
+            aria-selected="{{ 'true' if default_tab == 'profiles' else 'false' }}" aria-controls="browser-records"
+            tabindex="{{ '0' if default_tab == 'profiles' else '-1' }}"
+            data-browser-tab="profiles" data-tab-state="{{ tab_states.profiles }}">Hồ sơ ({{ tab_counts.profiles }})</button>
     <button type="button" role="tab" id="btab-search" class="tab"
             aria-selected="false" aria-controls="browser-records" tabindex="-1"
-            data-browser-tab="search">Search all</button>
+            data-browser-tab="search">Tìm kiếm tất cả</button>
   </div>
 
+  <div class="workspace-tab-main">
   <div id="browser-records" class="browser-records" role="tabpanel"
-       aria-labelledby="btab-downloads" tabindex="0"
-       hx-get="/evidence/{{ record.evidence_id }}/browser/downloads?artifact_id={{ artifact.artifact_id }}"
+       aria-labelledby="btab-{{ default_tab }}" tabindex="0"
+       hx-get="/evidence/{{ record.evidence_id }}/browser/{{ default_tab }}{% if default_tab != 'profiles' %}?artifact_id={{ artifact.artifact_id }}{% endif %}"
        hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted">Loading downloads…</p>
+    <p class="muted">Đang tải {{ default_tab }}…</p>
   </div>
 
   <div id="browser-detail" class="browser-detail-slot">
     <div class="tree-placeholder">
-      <h3>Record detail</h3>
-      <p class="muted small-note">Choose a record to see its structured fields.</p>
+      <h3>Chi tiết bản ghi</h3>
+      <p class="muted small-note">Chọn một bản ghi để xem các trường có cấu trúc.</p>
     </div>
+  </div>
+  </div>
   </div>
 
   <div class="browser-credentials-slot"
        hx-get="/evidence/{{ record.evidence_id }}/browser/credentials?artifact_id={{ artifact.artifact_id }}"
        hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted small-note">Loading credential-store metadata…</p>
+    <p class="muted small-note">Đang tải metadata kho thông tin đăng nhập…</p>
   </div>
 
 </div>

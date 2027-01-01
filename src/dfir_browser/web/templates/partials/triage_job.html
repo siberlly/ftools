@@ -8,12 +8,11 @@
   <div class="triage-status" aria-live="polite">
     <div class="triage-status-line">
       <span class="badge {% if job.status == 'queued' %}unalloc{% else %}ok{% endif %}">{{ job.status }}</span>
-      <span class="badge kind">phase: {{ job.phase }}</span>
-      {% if job.cached %}<span class="badge ok">cached</span>{% endif %}
+      <span class="badge kind">giai đoạn: {{ job.phase }}</span>
+      {% if job.cached %}<span class="badge ok">đã cache</span>{% endif %}
     </div>
     <p class="muted small-note">
-      Job <code>{{ job.job_id }}</code> is running against a read-only extracted
-      copy. Evidence is never executed.
+      Tác vụ <code>{{ job.job_id }}</code> đang chạy trên bản sao trích xuất chỉ đọc. Bằng chứng không bao giờ được thực thi.
     </p>
     <div class="triage-progress" role="progressbar" aria-label="Triage in progress">
       <span></span>
@@ -26,7 +25,7 @@
         {% if entry %}{{ entry.basename }}{% else %}Entry {{ job.entry_id }}{% endif %}
         <span class="badge kind">static triage</span>
         <span class="badge {% if job.status == 'complete' %}ok{% elif job.status == 'partial' %}unalloc{% else %}deleted{% endif %}">{{ job.status }}</span>
-        {% if job.cached %}<span class="badge ok">cached result</span>{% endif %}
+        {% if job.cached %}<span class="badge ok">kết quả đã cache</span>{% endif %}
       </h3>
       <p class="muted path-line">
         {% if entry %}
@@ -36,14 +35,14 @@
         {% endif %}
       </p>
       <p class="muted small-note">
-        Job <code>{{ job.job_id }}</code> &middot; profile <code>{{ job.profile_version }}</code>
+        Tác vụ <code>{{ job.job_id }}</code> &middot; profile <code>{{ job.profile_version }}</code>
         &middot; {% if job.duration_ms is not none %}{{ "%.0f"|format(job.duration_ms) }} ms{% endif %}
         &middot; {{ job.created_at }}
         &middot; entry id {{ job.entry_id }}
         &middot; MFT {{ job.inode if job.inode is not none else "N/A" }}
         {% if entry %} &middot; {{ "deleted" if entry.deleted else ("allocated" if entry.allocated else "unallocated") }}{% endif %}
       </p>
-      <p class="triage-sha"><strong>SHA-256</strong> <code>{{ job.sha256 or "not available" }}</code></p>
+      <p class="triage-sha"><strong>SHA-256</strong> <code>{{ job.sha256 or "unavailable" }}</code></p>
     </div>
   </header>
 
@@ -54,10 +53,10 @@
   {% endif %}
 
   <div class="summary-grid triage-facts">
-    <div class="stat"><span class="stat-label">Size</span><span class="stat-value">{% if job.size is not none %}{{ job.size|filesize }}{% else %}n/a{% endif %}</span></div>
+    <div class="stat"><span class="stat-label">Kích thước</span><span class="stat-value">{% if job.size is not none %}{{ job.size|filesize }}{% else %}n/a{% endif %}</span></div>
     <div class="stat"><span class="stat-label">Entropy</span><span class="stat-value">{{ "%.4f"|format(job.entropy) if job.entropy is not none else "n/a" }}</span></div>
-    <div class="stat"><span class="stat-label">Strings</span><span class="stat-value">{{ job.strings_count }}</span></div>
-    <div class="stat"><span class="stat-label">Findings</span><span class="stat-value">{{ job.findings_count }}</span></div>
+    <div class="stat"><span class="stat-label">Chuỗi</span><span class="stat-value">{{ job.strings_count }}</span></div>
+    <div class="stat"><span class="stat-label">Phát hiện</span><span class="stat-value">{{ job.findings_count }}</span></div>
     <div class="stat"><span class="stat-label">YARA</span><span class="stat-value">{{ job.yara_status or "n/a" }}</span></div>
     <div class="stat"><span class="stat-label">PE</span><span class="stat-value">{{ job.pe_status or "n/a" }}</span></div>
     <div class="stat"><span class="stat-label">Extractable</span><span class="stat-value">{{ "yes" if job.extract_relpath else "no" }}</span></div>
@@ -70,18 +69,18 @@
     <dt>file type</dt><dd>{{ job.file_type or "unknown" }}</dd>
     <dt>MIME</dt><dd>{{ job.mime_type or "unknown" }}</dd>
     <dt>Extracted copy</dt>
-    <dd>{% if job.extract_relpath %}<code>{{ job.extract_relpath }}</code> (mode 0600, read-only analysis){% else %}not available{% endif %}</dd>
+    <dd>{% if job.extract_relpath %}<code>{{ job.extract_relpath }}</code> (mode 0600, read-only analysis){% else %}không khả dụng{% endif %}</dd>
   </dl>
 
   {% if job.warnings %}
   <div class="alert warn">
-    <strong>Warnings</strong>
+    <strong>Cảnh báo</strong>
     <ul>{% for warning in job.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
   {% if job.errors %}
   <div class="alert error">
-    <strong>Analyzer errors</strong>
+    <strong>Phân tíchr lỗi</strong>
     <ul>{% for error in job.errors %}<li>{{ error }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
@@ -90,7 +89,7 @@
   {% set entropy = job.analyzers|selectattr("name", "equalto", "entropy")|first %}
   {% if entropy and entropy.data and entropy.data.chunks %}
   <details class="triage-block">
-    <summary>Entropy per {{ entropy.data.chunk_size }}-byte chunk ({{ entropy.data.chunks|length }} shown{% if entropy.data.chunks_truncated %}, truncated{% endif %})</summary>
+    <summary>Entropy per {{ entropy.data.chunk_size }}-byte chunk ({{ entropy.data.chunks|length }} shown{% if entropy.data.chunks_truncated %}, bị cắt{% endif %})</summary>
     <div class="entropy-grid">
       {% for value in entropy.data.chunks[:256] %}
       <span class="entropy-cell" title="chunk {{ loop.index0 }}: {{ '%.4f'|format(value) }}">{{ "%.2f"|format(value) }}</span>
@@ -102,13 +101,12 @@
   <section class="triage-block" id="triage-strings-block">
     <h4>Suspicious strings summary</h4>
     <p class="muted small-note">
-      Rule-based indicators only. A match is not proof of malicious behavior;
-      correlate with other evidence.
+      Chỉ là chỉ báo dựa trên quy tắc. Kết quả khớp không chứng minh hành vi độc hại; hãy tương quan với bằng chứng khác.
     </p>
     {% if result.findings %}
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Category</th><th>Value</th><th>Encoding</th><th class="num">Offset</th><th>Rule</th><th>Reason</th><th></th></tr></thead>
+        <thead><tr><th>Danh mục</th><th>Giá trị</th><th>Encoding</th><th class="num">Offset</th><th>Quy tắc</th><th>Lý do</th><th></th></tr></thead>
         <tbody>
           {% for finding in result.findings %}
           <tr>
@@ -118,7 +116,7 @@
             <td class="num">{{ finding.offset if finding.offset is not none else "" }}</td>
             <td><code>{{ finding.rule_id }}</code></td>
             <td class="small-note">{{ finding.reason }}</td>
-            <td><button type="button" class="link" data-copy-value="{{ finding.value }}">Copy</button></td>
+            <td><button type="button" class="link" data-copy-value="{{ finding.value }}">Sao chép</button></td>
           </tr>
           {% endfor %}
         </tbody>
@@ -139,17 +137,17 @@
   <section class="triage-block">
     <h4>YARA</h4>
     {% if job.yara_status == "no_rules" %}
-    <div class="alert warn"><strong>No active YARA rules.</strong> This does not mean the file is clean.</div>
+    <div class="alert warn"><strong>No active YARA rules.</strong> Điều này không có nghĩa tệp sạch.</div>
     {% elif job.yara_status == "timeout" %}
     <div class="alert error" role="alert">YARA scan timed out.</div>
     {% elif job.yara_status == "failed" %}
-    <div class="alert error" role="alert">YARA scan failed. See analyzer errors above.</div>
+    <div class="alert error" role="alert">Quét YARA thất bại. Xem lỗi phân tích ở trên.</div>
     {% elif job.yara_status == "unavailable" %}
-    <div class="alert warn">YARA is unavailable in this installation.</div>
+    <div class="alert warn">YARA không khả dụng trong bản cài này.</div>
     {% elif result.yara_matches %}
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Rule</th><th>Namespace</th><th>Tags</th><th>Metadata</th><th>Matches</th></tr></thead>
+        <thead><tr><th>Quy tắc</th><th>Namespace</th><th>Thẻ</th><th>Siêu dữ liệu</th><th>Khớpes</th></tr></thead>
         <tbody>
           {% for match in result.yara_matches %}
           <tr>
@@ -168,7 +166,7 @@
       </table>
     </div>
     {% else %}
-    <p class="muted">YARA rules ran and produced no matches.</p>
+    <p class="muted">YARA đã chạy và không có kết quả khớp.</p>
     {% endif %}
   </section>
 
@@ -178,20 +176,20 @@
     <h4>PE summary</h4>
     {% if pe.status == "ok" and pe.data and pe.data.is_pe %}
     <dl class="file-facts">
-      <dt>Format</dt><dd>{{ pe.data.kind }} &middot; {{ pe.data.machine }}</dd>
-      <dt>Compile timestamp</dt>
+      <dt>Định dạng</dt><dd>{{ pe.data.kind }} &middot; {{ pe.data.machine }}</dd>
+      <dt>Thời điểm biên dịch</dt>
       <dd>{{ pe.data.compile_time_utc or "unknown" }} <span class="badge unalloc">can be forged</span></dd>
       <dt>Entry point</dt><dd><code>0x{{ "%x"|format(pe.data.entry_point) }}</code></dd>
-      <dt>Image base</dt><dd><code>0x{{ "%x"|format(pe.data.image_base) }}</code></dd>
+      <dt>Tên tiến trình base</dt><dd><code>0x{{ "%x"|format(pe.data.image_base) }}</code></dd>
       <dt>Signature directory</dt><dd>{{ "present (not verified)" if pe.data.has_signature_directory else "absent" }}</dd>
-      <dt>PDB / debug path</dt><dd>{% if pe.data.pdb_path %}<code>{{ pe.data.pdb_path }}</code>{% else %}none{% endif %}</dd>
+      <dt>PDB / debug path</dt><dd>{% if pe.data.pdb_path %}<code>{{ pe.data.pdb_path }}</code>{% else %}không có{% endif %}</dd>
       <dt>Overlay</dt><dd>{{ pe.data.overlay_size }} bytes</dd>
     </dl>
     <details class="triage-block">
-      <summary>Sections ({{ pe.data.sections|length }})</summary>
+      <summary>Mụcs ({{ pe.data.sections|length }})</summary>
       <div class="table-wrap">
         <table class="listing compact">
-          <thead><tr><th>Name</th><th class="num">Raw size</th><th class="num">Virtual size</th><th class="num">Entropy</th></tr></thead>
+          <thead><tr><th>Tên</th><th class="num">Raw size</th><th class="num">Virtual size</th><th class="num">Entropy</th></tr></thead>
           <tbody>
             {% for section in pe.data.sections %}
             <tr><td><code>{{ section.name }}</code></td><td class="num">{{ section.raw_size }}</td><td class="num">{{ section.virtual_size }}</td><td class="num">{{ "%.4f"|format(section.entropy) }}</td></tr>
@@ -201,14 +199,14 @@
       </div>
     </details>
     <details class="triage-block">
-      <summary>Imports ({{ pe.data.imports|length }} DLLs) and exports ({{ pe.data.exports|length }})</summary>
+      <summary>Imports ({{ pe.data.imports|length }} DLLs) và exports ({{ pe.data.exports|length }})</summary>
       {% for dll, functions in pe.data.imports.items() %}
       <p class="small-note"><strong>{{ dll }}</strong>: {{ functions|join(", ") }}</p>
       {% endfor %}
       {% if pe.data.exports %}<p class="small-note"><strong>Exports</strong>: {{ pe.data.exports|join(", ") }}</p>{% endif %}
       {% if pe.data.version_info %}
       <p class="small-note">
-        <strong>Version info</strong>:
+        <strong>Phiên bản info</strong>:
         {% for key, value in pe.data.version_info.items() %}{{ key }}={{ value }}{% if not loop.last %}, {% endif %}{% endfor %}
       </p>
       {% endif %}
@@ -216,7 +214,7 @@
     {% elif pe.status == "skipped" %}
     <p class="muted">Not a Windows PE file.</p>
     {% else %}
-    <div class="alert warn">PE analysis unavailable or failed: {{ pe.error or "unknown error" }}</div>
+    <div class="alert warn">PE analysis không khả dụng or failed: {{ pe.error or "unknown error" }}</div>
     {% endif %}
   </section>
   {% endif %}
@@ -227,7 +225,7 @@
     {% if exif and exif.status == "ok" and exif.data %}
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Tag</th><th>Value</th></tr></thead>
+        <thead><tr><th>Thẻ</th><th>Giá trị</th></tr></thead>
         <tbody>
           {% for item in exif.data.tags %}
           <tr><td><code>{{ item.tag }}</code></td><td class="name">{{ item.value }}</td></tr>
@@ -236,15 +234,15 @@
       </table>
     </div>
     {% else %}
-    <p class="muted">ExifTool metadata unavailable: {{ exif.error if exif else "not run" }}</p>
+    <p class="muted">ExifTool metadata không khả dụng: {{ exif.error if exif else "chưa chạy" }}</p>
     {% endif %}
   </details>
 
   <details class="triage-block">
-    <summary>Analyzers and tool versions</summary>
+    <summary>Phân tíchrs và tool versions</summary>
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Analyzer</th><th>Status</th><th class="num">Duration</th><th>Version</th><th>Warnings / error</th></tr></thead>
+        <thead><tr><th>Phân tíchr</th><th>Trạng thái</th><th class="num">Thời lượng</th><th>Phiên bản</th><th>Cảnh báo / lỗi</th></tr></thead>
         <tbody>
           {% for analyzer in job.analyzers %}
           <tr>

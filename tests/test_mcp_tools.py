@@ -22,8 +22,25 @@ from dfir_browser.core.models import (
 from dfir_browser.mcp_server import _fail, mcp
 
 EXPECTED_TOOLS = {
+    'query_start',
+    'query_status',
+    'query_results',
+    'query_cancel',
+    'query_resume',
+    'pcap_packet_details',
+    'asset_assertion_add',
+    'asset_list',
+
+    "filesystem_preview_hex",
+    "memory_jobs_list",
+    "evtx_index_batch",
+    "file_read", "file_search_content", "filesystem_search_content", "invoke_tool",
+    "investigation_controller_claim",
+    "investigation_controller_heartbeat",
+    "investigation_controller_call",
     "evidence_register",
     "evidence_inspect",
+    "evidence_verify_integrity",
     "filesystem_list",
     "filesystem_stat",
     "filesystem_extract",
@@ -99,7 +116,91 @@ EXPECTED_TOOLS = {
     "pcap_credentials",
     "pcap_parameters",
     "pcap_keywords",
-
+    "memory_register",
+    "memory_inspect",
+    "memory_list_plugins",
+    "memory_start_analysis",
+    "memory_job_status",
+    "memory_cancel_analysis",
+    "memory_query_results",
+    "memory_list_processes",
+    "memory_process_tree",
+    "memory_process_details",
+    "memory_network_connections",
+    "memory_list_findings",
+    "memory_describe_plugin",
+    "memory_engine_status",
+    "memory_job_diagnostics",
+    "memory_investigate",
+    "memory_filter_presets",
+    "memory_save_filter_preset",
+    "memory_delete_filter_preset",
+    "server_info",
+    "case_list",
+    "case_create",
+    "case_inspect",
+    "case_open",
+    "case_update",
+    "case_archive",
+    "case_delete",
+    "case_file_list",
+    "case_file_info",
+    "case_file_register",
+    "case_file_preview",
+    "case_file_delete",
+    "evidence_list",
+    "evidence_overview",
+    "investigation_readiness",
+    "system_profile",
+    "user_activity_summary",
+    "memory_triage_summary",
+    "network_activity_summary",
+    "filesystem_activity_summary",
+    "investigation_findings",
+    "search_all_artifacts",
+    "job_list",
+    "job_status",
+    "job_cancel",
+    "job_retry",
+    "analysis_plan",
+    "analysis_start",
+    "workflow_list",
+    "workflow_describe",
+    "correlate_file",
+    "correlate_process",
+    "correlate_network",
+    "correlate_user",
+    "correlate_hash",
+    "get_related_artifacts",
+    "get_entity_relationships",
+    "investigation_timeline",
+    "investigation_session_start",
+    "investigation_session_list",
+    "investigation_session_status",
+    "investigation_session_finish",
+    "investigation_session_cancel",
+    "investigation_session_pause",
+    "investigation_session_resume",
+    "investigation_session_activate",
+    "investigation_pending_requests",
+    "investigation_request_respond",
+    "investigation_request_acknowledge",
+    "investigation_request_claim",
+    "workspace_current_state",
+    "workspace_show_artifact",
+    "workspace_show_table",
+    "workspace_show_timeline",
+    "workspace_show_graph",
+    "workspace_show_chart",
+    "workspace_show_file",
+    "workspace_highlight_finding",
+    "workspace_publish_update",
+    "workspace_publish_report",
+    "workspace_set_view_preferences",
+    "search_tools",
+    "tool_categories",
+    "describe_tool",
+    "recommended_tools",
 }
 
 
@@ -110,7 +211,7 @@ def tools_by_name():
 
 def test_tool_set_includes_timeline_and_related_artifacts() -> None:
     assert set(tools_by_name()) == EXPECTED_TOOLS
-    assert len(EXPECTED_TOOLS) == 74
+    assert len(EXPECTED_TOOLS) == 178
 
 
 def test_tool_annotations() -> None:
@@ -138,6 +239,52 @@ def test_tool_annotations() -> None:
         "evtx_get_event",
         "evtx_get_context",
         "evtx_activity_summary",
+        "memory_inspect",
+        "memory_list_plugins",
+        "memory_job_status",
+        "memory_query_results",
+        "memory_list_processes",
+        "memory_process_tree",
+        "memory_process_details",
+        "memory_network_connections",
+        "memory_list_findings",
+        "memory_describe_plugin",
+        "memory_engine_status",
+        "memory_job_diagnostics",
+        "memory_filter_presets",
+        "server_info",
+        "case_list",
+        "case_inspect",
+        "case_file_list",
+        "case_file_info",
+        "case_file_preview",
+        "evidence_list",
+        "evidence_overview",
+        "investigation_readiness",
+        "system_profile",
+        "user_activity_summary",
+        "memory_triage_summary",
+        "network_activity_summary",
+        "filesystem_activity_summary",
+        "investigation_findings",
+        "search_all_artifacts",
+        "job_list",
+        "job_status",
+        "workflow_list",
+        "workflow_describe",
+        "analysis_plan",
+        "correlate_file",
+        "correlate_process",
+        "correlate_network",
+        "correlate_user",
+        "correlate_hash",
+        "get_related_artifacts",
+        "get_entity_relationships",
+        "investigation_timeline",
+        "search_tools",
+        "tool_categories",
+        "describe_tool",
+        "recommended_tools",
     ):
         annotations = tools[name].annotations
         assert annotations is not None
@@ -152,11 +299,34 @@ def test_tool_annotations() -> None:
         "registry_index_start",
         "amcache_lookup_virustotal",
         "evtx_index_start",
+        "browser_credentials_reveal",
+        "evidence_verify_integrity",
+        "memory_register",
+        "memory_start_analysis",
+        "memory_cancel_analysis",
+        "memory_investigate",
+        "memory_save_filter_preset",
+        "memory_delete_filter_preset",
+        "case_create",
+        "case_update",
+        "case_archive",
+        "case_open",
+        "case_file_register",
+        "job_cancel",
+        "job_retry",
+        "analysis_start",
     ):
         annotations = tools[name].annotations
         assert annotations is not None
         assert annotations.readOnlyHint is False
         assert annotations.destructiveHint is False
+
+    for name in ("case_delete", "case_file_delete"):
+        annotations = tools[name].annotations
+        assert annotations is not None
+        assert annotations.readOnlyHint is False
+        assert annotations.destructiveHint is True
+        assert annotations.idempotentHint is False
 
     index_start = tools["filesystem_index_start"].annotations
     assert index_start is not None
@@ -167,6 +337,7 @@ def test_tool_annotations() -> None:
     assert tools["evidence_register"].annotations.idempotentHint is False
     assert tools["filesystem_extract"].annotations.idempotentHint is False
     assert tools["start_file_triage"].annotations.idempotentHint is False
+    assert tools["browser_credentials_reveal"].annotations.idempotentHint is False
     assert tools["lookup_file_hash_virustotal"].annotations.idempotentHint is False
     assert tools["lookup_file_hash_virustotal"].annotations.openWorldHint is True
     assert tools["filesystem_list"].annotations.idempotentHint is True
@@ -213,6 +384,12 @@ def test_fail_returns_structured_error_json() -> None:
     assert payload["error"]["code"] == "ewf_mapping_missing"
     assert payload["error"]["message"] == "no mapping"
     assert payload["error"]["details"] == {"source": "/x.E01"}
+    invalid = json.loads(str(_fail(ValueError("bad limit"))))
+    assert invalid["error"]["code"] == "invalid_argument"
+    assert invalid["error"]["message"] == "bad limit"
+    os_error = json.loads(str(_fail(OSError("disk failure"))))
+    assert os_error["error"]["code"] == "os_error"
+    assert os_error["error"]["message"] == "disk failure"
 
 
 def test_structured_models_carry_trust_label() -> None:

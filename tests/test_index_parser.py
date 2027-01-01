@@ -4,6 +4,7 @@ import pytest
 
 from dfir_browser.core.parsers import (
     FlsLineError,
+    FlsUnresolvedLine,
     normalize_timestamp,
     parse_fls_index_line,
 )
@@ -172,3 +173,50 @@ def test_invalid_size_is_rejected() -> None:
         parse_fls_index_line(
             make_line("r/r", "1-128-1", "Users/a.txt", "not-a-number")
         )
+
+
+def test_trailing_slash_is_unresolved_without_inventing_a_name():
+    line = make_line("-/d", "3146616", "home/user/cache/entries/", "0", star=True)
+    with pytest.raises(FlsUnresolvedLine) as excinfo:
+        parse_fls_index_line(line)
+    err = excinfo.value
+    assert "empty basename" in str(err)
+    meta = err.metadata
+    assert meta["raw_path"] == "home/user/cache/entries/"
+    assert meta["inode"] == 3146616
+    assert meta["attribute_id"] is None and meta["sequence"] is None
+    assert meta["fls_type"] == "-/d"
+    assert meta["deleted"] is True and meta["allocated"] is False
+    assert meta["size"] == 0
+    assert "basename" not in meta and "entry_type" not in meta
+
+
+def test_empty_name_is_a_malformed_parse_error_not_unresolved():
+    line = make_line("r/r", "1-128-1", "", "10")
+    with pytest.raises(FlsLineError) as excinfo:
+        parse_fls_index_line(line)
+    assert not isinstance(excinfo.value, FlsUnresolvedLine)
+    assert "empty name" in str(excinfo.value)
+
+
+def test_virtual_unicode_ads_and_unicode_paths_remain_parseable():
+    virtual = parse_fls_index_line(make_line("V/V", "126976", "$OrphanFiles", "0"))
+    assert virtual.entry_type == "directory"
+    unicode_entry = parse_fls_index_line(
+        make_line("r/r", "42-128-1", "Users/用户/Báo cáo.txt", "10")
+    )
+    assert unicode_entry.basename == "Báo cáo.txt"
+    assert unicode_entry.extension == "txt"
+    ads = parse_fls_index_line(
+        make_line("r/r", "9-128-8", "Windows/System32/config.SYS:$DATA", "12")
+    )
+    assert ads.attribute_id == 128
+    assert ads.basename == "config.SYS:$DATA"
+
+
+def test_duplicate_paths_are_parsed_as_distinct_rows():
+    line = make_line("r/r", "10-128-1", "Users/a.txt", "5")
+    first = parse_fls_index_line(line)
+    second = parse_fls_index_line(line.replace("10-128-1", "11-128-1"))
+    assert first.full_path == second.full_path == "Users/a.txt"
+    assert first.inode != second.inode

@@ -1,12 +1,11 @@
 <div class="tree-unavailable">
-  <h3>Filesystem index required</h3>
+  <h3>Cần index hệ thống tệp</h3>
   <div class="alert warn">
-    The explorer tree needs a queryable filesystem index. Current status:
-    <strong>{{ status.status }}</strong>{% if status.stale %} (stale){% endif %}.
+    Trình duyệt cây cần index hệ thống tệp có thể truy vấn. Trạng thái hiện tại:
+    <strong>{{ status.status }}</strong>{% if status.stale %} (cũ){% endif %}.
   </div>
   {% if status.warning %}<div class="alert warn">{{ status.warning }}</div>{% endif %}
   <p class="muted">
-    Use the index card above to build or rebuild the index. Browse falls back to
-    a live listing while the index is unavailable.
+    Dùng thẻ index ở trên để xây dựng hoặc rebuild index. Duyệt tệp sẽ chuyển sang danh sách trực tiếp khi index chưa sẵn sàng.
   </p>
 </div>

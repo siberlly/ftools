@@ -207,6 +207,25 @@ class RegistryStore:
             )
             return int(cursor.rowcount or 0)
 
+    def list_active_hives(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT hive_id FROM registry_hives "
+                "WHERE state IN ('queued','running') ORDER BY hive_id"
+            ).fetchall()
+            return [str(row["hive_id"]) for row in rows]
+
+    def mark_interrupted_hive(self, hive_id: str, message: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE registry_hives SET state='interrupted', phase='ready', "
+                "error_code='registry_interrupted', error_message=?, "
+                "finished_at=datetime('now') "
+                "WHERE hive_id = ? AND state IN ('queued','running')",
+                (message[:500], hive_id),
+            )
+            return bool(cursor.rowcount)
+
     # -- hives ---------------------------------------------------------
     def _hive_from_row(self, row: sqlite3.Row) -> RegistryHiveRecord:
         return RegistryHiveRecord(

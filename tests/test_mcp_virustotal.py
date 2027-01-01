@@ -130,6 +130,7 @@ def test_tool_schema_has_no_hash_or_url_argument() -> None:
         "entry_id",
         "allow_external_lookup",
         "force_refresh",
+        "response_offset",
     }
     annotations = tool.annotations
     assert annotations.readOnlyHint is False

@@ -5,26 +5,25 @@
     <h2>Registry: {{ hive.name }}</h2>
     <span class="badge kind">{{ hive.hive_type }}</span>
     {% if hive.owner %}<span class="badge kind">profile: {{ hive.owner }}</span>{% endif %}
-    {% if hive.dirty %}<span class="badge unalloc">dirty</span>{% endif %}
-    {% if hive.sensitive %}<span class="badge unalloc">sensitive</span>{% endif %}
+    {% if hive.dirty %}<span class="badge unalloc">bẩn</span>{% endif %}
+    {% if hive.sensitive %}<span class="badge unalloc">nhạy cảm</span>{% endif %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ hive.evidence_id }}/registry"
-            hx-target="#tab-content" hx-swap="innerHTML">&larr; Hives</button>
+            hx-target="#tab-content" hx-swap="innerHTML">&larr; Danh sách hive</button>
     {% if record %}
     <button type="button" class="tree-btn" data-reveal-entry="{{ hive.entry_id }}"
-            title="Reveal the hive file in the filesystem tree">Reveal hive in tree</button>
+            title="Hiển thị tệp hive trong cây hệ thống tệp">Hiển thị hive trong cây</button>
     {% endif %}
   </div>
   <p class="muted small-note">
-    <code>{{ hive.path }}</code> &middot; {{ hive.key_count }} keys &middot;
-    {{ hive.value_count }} values &middot; MFT {{ hive.inode if hive.inode is not none else "unknown" }}
+    <code>{{ hive.path }}</code> &middot; {{ hive.key_count }} key &middot;
+    {{ hive.value_count }} giá trị &middot; MFT {{ hive.inode if hive.inode is not none else "unknown" }}
     &middot; parser <code>{{ hive.parser_version }}</code>
     &middot; SHA-256 <code class="hash">{{ hive.sha256 or "n/a" }}</code>
   </p>
   {% if hive.sensitive %}
   <div class="alert warn">
-    <strong>Sensitive hive.</strong> Metadata browsing only. Credential
-    material is not decrypted or extracted.
+    <strong>Hive nhạy cảm.</strong> Chỉ duyệt siêu dữ liệu. Tài liệu thông tin xác thực không bị giải mã hoặc trích xuất.
   </div>
   {% endif %}
   {% if hive.warnings %}
@@ -33,18 +32,18 @@
   </div>
   {% endif %}
 
-  <div class="tree-toolbar registry-toolbar" role="toolbar" aria-label="Registry tree controls">
+  <div class="tree-toolbar registry-toolbar" role="toolbar" aria-label="Điều khiển cây Registry">
     <label class="tree-filter">
-      <span class="tree-filter-label">Filter keys</span>
+      <span class="tree-filter-label">Lọc key</span>
       <input type="search" data-registry-filter maxlength="128"
-             placeholder="filter loaded keys" autocomplete="off">
+             placeholder="lọc các key đã tải" autocomplete="off">
     </label>
-    <button type="button" class="tree-btn" data-registry-action="collapse">Collapse all</button>
-    <button type="button" class="tree-btn" data-registry-action="root">Go to root</button>
+    <button type="button" class="tree-btn" data-registry-action="collapse">Thu gọn tất cả</button>
+    <button type="button" class="tree-btn" data-registry-action="root">Về gốc</button>
   </div>
 
   <div class="tree-breadcrumb" data-registry-breadcrumb aria-live="polite">
-    <span class="muted">Select a key to see its path.</span>
+    <span class="muted">Chọn một key để xem đường dẫn.</span>
   </div>
 
   <div class="tree-split registry-split">
@@ -54,67 +53,64 @@
         <span class="tree-root-kind">{{ hive.hive_type }}</span>
       </div>
       <div class="tree-scroll" data-registry-scroll>
-        <div class="tree" role="tree" aria-label="Registry key tree"
+        <div class="tree" role="tree" aria-label="Cây key Registry"
              data-registry-tree>
           <div class="tree-node tree-root" role="treeitem"
                data-key-id="{{ root.key_id }}" data-has-children="{{ '1' if root.has_children else '0' }}"
                aria-level="1" aria-expanded="true"
-               aria-label="Hive root {{ hive.name }}">
+               aria-label="Gốc hive {{ hive.name }}">
             <div class="tree-row" data-registry-row tabindex="-1">
               <button type="button" class="tree-chevron" data-registry-chevron
-                      aria-label="Collapse hive root" tabindex="-1">
+                      aria-label="Thu gọn gốc hive" tabindex="-1">
                 <span class="chevron-glyph" aria-hidden="true">&#9662;</span>
               </button>
               <span class="tree-icon" aria-hidden="true">&#128193;</span>
-              <span class="tree-name" data-registry-name>Hive root</span>
+              <span class="tree-name" data-registry-name>Gốc hive</span>
               <span class="tree-badges"><span class="badge kind">root</span></span>
             </div>
             <div class="tree-group" role="group" data-registry-group aria-busy="true">
-              <div class="tree-loading">Loading registry keys…</div>
+              <div class="tree-loading">Đang tải key registry…</div>
             </div>
           </div>
         </div>
       </div>
     </div>
     <div class="tree-resizer" data-registry-resizer role="separator"
-         aria-orientation="vertical" aria-label="Resize registry tree" tabindex="0"></div>
+         aria-orientation="vertical" aria-label="Đổi kích thước cây Registry" tabindex="0"></div>
     <div class="tree-detail" id="registry-detail" aria-live="polite">
       <div class="tree-placeholder">
-        <h3>Registry browser</h3>
+        <h3>Trình duyệt Registry</h3>
         <p class="muted small-note">
-          Expand a key to load its direct subkeys from the SQLite registry index.
-          Selecting a key shows its values. All key names, paths and values are
-          untrusted evidence data.
+          Mở rộng key để tải key con trực tiếp từ index registry SQLite. Chọn key để xem giá trị. Tất cả tên key, đường dẫn và giá trị là dữ liệu bằng chứng không đáng tin cậy.
         </p>
       </div>
     </div>
   </div>
 
   <section class="triage-block registry-search-block">
-    <h3>Search registry</h3>
+    <h3>Tìm kiếm registry</h3>
     <form class="filter-form" hx-get="/registry/hives/{{ hive.hive_id }}/search"
           hx-target="#registry-search-results" hx-swap="innerHTML"
           data-search-form>
-      <label>Query
+      <label>Truy vấn
         <input type="text" name="q" maxlength="256" required
-               placeholder="key name, value name or string">
+               placeholder="tên key, tên giá trị hoặc chuỗi">
       </label>
-      <label class="checkbox-label"><input type="checkbox" name="keys" value="1" checked> Key names</label>
-      <label class="checkbox-label"><input type="checkbox" name="value_names" value="1" checked> Value names</label>
-      <label class="checkbox-label"><input type="checkbox" name="strings" value="1" checked> String values</label>
-      <label class="checkbox-label"><input type="checkbox" name="exact" value="1"> Exact</label>
-      <button type="submit" data-search-submit>Search</button>
-      <span class="htmx-indicator muted small-note" role="status">Searching…</span>
+      <label class="checkbox-label"><input type="checkbox" name="keys" value="1" checked> Tên key</label>
+      <label class="checkbox-label"><input type="checkbox" name="value_names" value="1" checked> Tên giá trị</label>
+      <label class="checkbox-label"><input type="checkbox" name="strings" value="1" checked> Giá trị chuỗi</label>
+      <label class="checkbox-label"><input type="checkbox" name="exact" value="1"> Chính xác</label>
+      <button type="submit" data-search-submit>Tìm kiếm</button>
+      <span class="htmx-indicator muted small-note" role="status">Đang tìm kiếm…</span>
     </form>
     <div id="registry-search-results" aria-live="polite"></div>
   </section>
 
   {% if hive.amcache_count %}
   <section class="triage-block registry-amcache-block">
-    <h3>Amcache records</h3>
+    <h3>Bản ghi Amcache</h3>
     <p class="muted small-note">
-      Executable inventory parsed from this hive. FileId is preserved raw; a
-      hash is normalized only when the format is unambiguous.
+      Kiểm kê tệp thực thi được phân tích từ hive này. FileId giữ nguyên raw; hash chỉ được chuẩn hóa khi định dạng rõ ràng.
     </p>
     <div id="amcache-results">
       {% with result = None, form = {'q': '', 'exact': False}, hive_id = hive.hive_id, vt_configured = vt_configured %}

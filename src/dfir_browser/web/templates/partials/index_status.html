@@ -1,39 +1,32 @@
-<section class="card index-status" id="index-status"
+<section class="aw-index index-status" id="index-status"
   aria-labelledby="index-status-heading"
   {% if status.status == "running" %}
   hx-get="/evidence/{{ status.evidence_id }}/index/status"
-  hx-trigger="every 2s"
-  hx-swap="outerHTML"
+  hx-trigger="every 2s" hx-swap="outerHTML"
   {% endif %}>
-  <div class="index-status-head">
-    <div class="detail-head">
-      <h2 id="index-status-heading">Filesystem index</h2>
-      <span class="badge {% if status.complete %}ok{% elif status.status in ('failed', 'interrupted') %}deleted{% else %}unalloc{% endif %}">
-        {{ status.status }}
-      </span>
-      {% if status.stale %}<span class="badge deleted">stale</span>{% endif %}
-      {% if status.complete %}<span class="badge ok">complete</span>{% else %}<span class="badge unalloc">incomplete</span>{% endif %}
+  <div class="aw-index-main">
+    <div class="aw-index-icon" aria-hidden="true">▤</div>
+    <div class="aw-index-copy">
+      <div class="aw-index-title"><h2 id="index-status-heading">Chỉ mục hệ thống tệp</h2>
+        <span class="aw-index-badge{% if status.status in ('failed', 'interrupted', 'incomplete') or status.stale %} is-warning{% elif status.status == 'ready' and status.complete %} is-ready{% endif %}">{{ {'pending': 'Chưa lập chỉ mục', 'running': 'Đang lập chỉ mục', 'ready': 'Sẵn sàng', 'failed': 'Thất bại', 'interrupted': 'Bị gián đoạn', 'incomplete': 'Chưa đầy đủ'}.get(status.status, status.status) }}</span>
+        {% if status.stale %}<span class="aw-index-badge is-warning">Cần cập nhật</span>{% endif %}
+        {% if not status.complete and status.status not in ('pending', 'running', 'incomplete') %}<span class="aw-index-badge is-warning">Chưa đầy đủ</span>{% endif %}
+      </div>
+      <p>{{ status.entries_indexed }} mục đã lập chỉ mục{% if status.parse_errors %} · {{ status.parse_errors }} lỗi phân tích{% endif %}{% if status.unresolved %} · {{ status.unresolved }} chưa phân giải{% endif %}{% if status.completed_at %} · hoàn tất {{ status.completed_at }}{% endif %}</p>
     </div>
-    <p class="index-status-glance">
-      {{ status.entries_indexed }} entries indexed{% if status.parse_errors %} &middot; {{ status.parse_errors }} parse errors{% endif %}{% if status.completed_at %} &middot; completed {{ status.completed_at }}{% endif %}
-    </p>
+    {% if status.status != 'running' and (status.status != 'ready' or status.stale) %}
+    <form class="aw-index-action" method="post" action="/evidence/{{ status.evidence_id }}/index" hx-post="/evidence/{{ status.evidence_id }}/index" hx-target="#index-status" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="rebuild" value="1">
+      <button type="submit">{% if status.found %}Lập lại chỉ mục{% else %}Lập chỉ mục{% endif %}</button>
+    </form>
+    {% endif %}
   </div>
-
-  {% if error %}
-  <div class="alert error index-status-alert" role="alert">{{ error }}</div>
-  {% endif %}
-  {% if status.warning %}
-  <div class="alert warn index-status-alert" role="status">{{ status.warning }}</div>
-  {% endif %}
-  {% if status.error_message %}
-  <div class="alert error index-status-alert" role="alert">
-    <code>{{ status.error_code or "error" }}</code>: {{ status.error_message }}
-  </div>
-  {% endif %}
-
+  {% if error %}<div class="alert error index-status-alert" role="alert">{{ error }}</div>{% endif %}
+  {% if status.warning %}<div class="alert warn index-status-alert" role="status">{{ status.warning }}</div>{% endif %}
+  {% if status.error_message %}<div class="alert error index-status-alert" role="alert"><code>{{ status.error_code or "error" }}</code>: {{ status.error_message }}</div>{% endif %}
   <details class="index-diagnostics">
     <summary>
-      <span>Diagnostics, logs &amp; index actions</span>
+      <span>Chi tiết lập chỉ mục và chẩn đoán</span>
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
@@ -41,31 +34,32 @@
     <div class="index-status-body">
 
       <div class="summary-grid">
-        <div class="stat"><span class="stat-label">Entries seen</span><span class="stat-value">{{ status.entries_seen }}</span></div>
-        <div class="stat"><span class="stat-label">Entries indexed</span><span class="stat-value">{{ status.entries_indexed }}</span></div>
-        <div class="stat"><span class="stat-label">Deleted files</span><span class="stat-value">{{ status.deleted_files }}</span></div>
-        <div class="stat"><span class="stat-label">Deleted dirs</span><span class="stat-value">{{ status.deleted_directories }}</span></div>
-        <div class="stat"><span class="stat-label">Parse errors</span><span class="stat-value">{{ status.parse_errors }}</span></div>
-        <div class="stat"><span class="stat-label">Elapsed</span><span class="stat-value">{{ "%.1f"|format(status.elapsed_seconds or 0) }}s</span></div>
+        <div class="stat"><span class="stat-label">Mục đã thấy</span><span class="stat-value">{{ status.entries_seen }}</span></div>
+        <div class="stat"><span class="stat-label">Mục đã index</span><span class="stat-value">{{ status.entries_indexed }}</span></div>
+        <div class="stat"><span class="stat-label">Tệp đã xóa</span><span class="stat-value">{{ status.deleted_files }}</span></div>
+        <div class="stat"><span class="stat-label">Thư mục đã xóa</span><span class="stat-value">{{ status.deleted_directories }}</span></div>
+        <div class="stat"><span class="stat-label">Lỗi phân tích</span><span class="stat-value">{{ status.parse_errors }}</span></div>
+        <div class="stat"><span class="stat-label">Dòng chưa phân giải</span><span class="stat-value">{{ status.unresolved }}</span></div>
+        <div class="stat"><span class="stat-label">Thời gian chạy</span><span class="stat-value">{{ "%.1f"|format(status.elapsed_seconds or 0) }}s</span></div>
       </div>
 
       <dl>
-        <dt>Allocated files / dirs</dt><dd>{{ status.allocated_files }} / {{ status.allocated_directories }}</dd>
-        {% if status.current_path %}<dt>Current path</dt><dd><code>{{ status.current_path }}</code></dd>{% endif %}
-        <dt>Started</dt><dd>{{ status.started_at or "" }}</dd>
-        <dt>Completed</dt><dd>{{ status.completed_at or "" }}</dd>
-        <dt>Scanner</dt><dd>{{ status.fls_version or "unknown" }} &middot; schema {{ status.index_schema_version }} &middot; {{ status.scanner_version }}</dd>
-        <dt>Exposure</dt><dd><code>{{ status.raw_exposure_path or "" }}</code></dd>
+        <dt>Tệp / thư mục đã cấp phát</dt><dd>{{ status.allocated_files }} / {{ status.allocated_directories }}</dd>
+        {% if status.current_path %}<dt>Đường dẫn hiện tại</dt><dd><code>{{ status.current_path }}</code></dd>{% endif %}
+        <dt>Bắt đầu</dt><dd>{{ status.started_at or "" }}</dd>
+        <dt>Hoàn tất</dt><dd>{{ status.completed_at or "" }}</dd>
+        <dt>Bộ quét</dt><dd>{{ status.fls_version or "unknown" }} &middot; schema {{ status.index_schema_version }} &middot; {{ status.scanner_version }}</dd>
+        <dt>Cách truy cập</dt><dd><code>{{ status.raw_exposure_path or "" }}</code></dd>
       </dl>
 
       {% if status.parse_errors and status.scan_id %}
       {% set skipped = index_parse_error_lines(status.evidence_id, status.scan_id) %}
       <details class="raw-block">
-        <summary>Skipped fls lines ({{ status.parse_errors }})</summary>
+        <summary>Dòng fls bị bỏ qua ({{ status.parse_errors }})</summary>
         {% if skipped %}
         <div class="table-wrap">
           <table class="listing compact">
-            <thead><tr><th>Line</th><th>Reason</th><th>Raw output</th></tr></thead>
+            <thead><tr><th>Dòng</th><th>Lý do</th><th>Output gốc</th></tr></thead>
             <tbody>
               {% for item in skipped %}
               <tr>
@@ -78,15 +72,45 @@
           </table>
         </div>
         <p class="muted small-note">
-          These lines could not be turned into index entries. Everything else is
-          searchable.
+          Các dòng này không tạo được mục trong chỉ mục. Các mục khác vẫn có thể tìm kiếm.
         </p>
         {% else %}
-        <p class="muted small-note">Skipped-line details are not available.</p>
+        <p class="muted small-note">Chi tiết dòng bị bỏ qua không khả dụng.</p>
         {% endif %}
       </details>
       {% endif %}
 
+      {% if status.unresolved and status.scan_id %}
+      {% set unresolved_rows = index_unresolved_lines(status.evidence_id, status.scan_id) %}
+      <details class="raw-block">
+        <summary>Dòng fls chưa phân giải ({{ status.unresolved }})</summary>
+        {% if unresolved_rows %}
+        <div class="table-wrap">
+          <table class="listing compact">
+            <thead><tr><th>Dòng</th><th>Inode</th><th>Loại</th><th>Đường dẫn gốc (không suy diễn basename)</th><th>Lý do</th></tr></thead>
+            <tbody>
+              {% for item in unresolved_rows %}
+              <tr>
+                <td class="num">{{ item.line_no }}</td>
+                <td class="num">{{ item.inode if item.inode is not none else "" }}</td>
+                <td class="small-note">{{ item.fls_type or "" }}</td>
+                <td class="small-note"><code>{{ item.raw_path }}</code></td>
+                <td class="small-note">{{ item.reason }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small-note">
+          Đường dẫn gốc kết thúc bằng <code>/</code> không có basename trong output TSK. Không tên, phần mở rộng hay loại mục nào được bịa; bản ghi được giữ riêng và không nằm trong cây tìm kiếm.
+        </p>
+        {% else %}
+        <p class="muted small-note">Chi tiết dòng chưa phân giải không khả dụng.</p>
+        {% endif %}
+      </details>
+      {% endif %}
+
+      {% if status.status == "ready" and not status.stale %}
       <form class="form index-form" method="post"
             action="/evidence/{{ status.evidence_id }}/index"
             hx-post="/evidence/{{ status.evidence_id }}/index"
@@ -94,9 +118,10 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="rebuild" value="1">
         <button type="submit" {% if status.status == "running" %}disabled{% endif %}>
-          {% if status.found %}Rebuild index{% else %}Build index{% endif %}
+          {% if status.found %}Xây dựng lại index{% else %}Xây dựng index{% endif %}
         </button>
       </form>
+      {% endif %}
     </div>
   </details>
 </section>

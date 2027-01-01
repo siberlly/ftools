@@ -60,6 +60,58 @@ def _stderr_excerpt(result: CommandResult, limit: int = 500) -> str:
     return text[:limit].replace("\n", " ")
 
 
+def root_inode_for_layout(layout: Layout) -> int:
+    """Return the filesystem root inode for TSK-backed operations.
+
+    NTFS uses MFT entry 5; TSK's Ext/FAT/HFS backends use inode 2.  Prefer
+    ``fsstat`` metadata when it reports ``Root Directory``.  AD1 logical
+    evidence has no TSK inode namespace and must not be passed to TSK.
+    """
+    details = layout.details or {}
+    value = details.get("root_inode")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    filesystem = (layout.filesystem or "").upper()
+    if "NTFS" in filesystem:
+        return 5
+    return 2
+
+
+def is_tsk_layout(layout: Layout) -> bool:
+    """True when the layout represents a TSK-readable image/filesystem."""
+    return str(layout.scope or "").lower() != "logical" and layout.filesystem is not None
+
+
+def _partition_offset_sectors(start_sectors: int, unit_bytes: int) -> tuple[int, str | None]:
+    """Convert an mmls slot start into TSK ``-o`` units (512-byte sectors).
+
+    TSK 4.x uses 512-byte units for ``-o`` unless ``-b`` is supplied.  mmls
+    reports the partition table's own sector size (commonly 512, but 4096 on
+    some disks).  Conversion is exact only when the byte offset is divisible by
+    512; callers must skip a slot if it is not.
+    """
+    if start_sectors < 0 or unit_bytes <= 0:
+        raise FilesystemError(
+            "invalid partition start or sector size",
+            code="invalid_partition_offset",
+            details={"start_sectors": start_sectors, "unit_bytes": unit_bytes},
+        )
+    byte_offset = start_sectors * unit_bytes
+    if byte_offset % 512:
+        raise FilesystemError(
+            "partition offset is not representable in 512-byte TSK sectors",
+            code="unsupported_partition_offset",
+            details={"start_sectors": start_sectors, "unit_bytes": unit_bytes},
+        )
+    warning = None
+    if unit_bytes != 512:
+        warning = (
+            f"partition table uses {unit_bytes}-byte sectors; converted slot "
+            f"offset to {byte_offset // 512} 512-byte TSK sectors"
+        )
+    return byte_offset // 512, warning
+
+
 def detect_layout(
     runner: CommandRunner,
     image_path: Path,
@@ -106,8 +158,25 @@ def detect_layout(
         # partition, so the first data slot is often FAT32, not the evidence
         # volume. Prefer an NTFS volume when one exists.
         probed: list[tuple[dict[str, Any], int, dict[str, Any]]] = []
+        skipped_slots: list[dict[str, Any]] = []
         for slot in mmls_parsed["data_slots"]:
-            offset = int(slot["start_sectors"]) * unit_bytes // 512
+            try:
+                offset, offset_warning = _partition_offset_sectors(
+                    int(slot["start_sectors"]), unit_bytes
+                )
+            except FilesystemError as exc:
+                skipped_slots.append({
+                    "slot": slot.get("slot"),
+                    "start_sectors": slot.get("start_sectors"),
+                    "unit_bytes": unit_bytes,
+                    "reason": str(exc),
+                })
+                warnings.append(
+                    f"skipped partition slot {slot.get('slot')}: {exc}"
+                )
+                continue
+            if offset_warning:
+                warnings.append(offset_warning)
             slot_result = runner.run(
                 ["fsstat", "-o", str(offset), str(image_path)],
                 timeout=timeout,
@@ -140,12 +209,36 @@ def detect_layout(
                     pool, key=lambda item: int(item[0].get("length_sectors") or 0)
                 )
             slot, offset, fs_info = chosen
+            selected_start = int(slot.get("start_sectors") or 0)
+            selected_end = int(slot.get("end_sectors") or 0)
+            candidates = [
+                {
+                    "slot": item[0]["slot"],
+                    "start_sectors": item[0]["start_sectors"],
+                    "end_sectors": item[0].get("end_sectors"),
+                    "length_sectors": item[0].get("length_sectors"),
+                    "filesystem": item[2].get("filesystem"),
+                    "selected": item[0]["slot"] == slot["slot"],
+                }
+                for item in probed
+            ]
+            unindexed = [
+                item for item in candidates
+                if not item.get("selected")
+            ]
             if len(probed) > 1:
                 warnings.append(
                     "image contains "
                     f"{len(probed)} filesystems "
                     f"({', '.join(str(item[2].get('filesystem')) for item in probed)}); "
-                    f"selected {fs_info.get('filesystem')} at sector {slot['start_sectors']}"
+                    f"selected {fs_info.get('filesystem')} at sector {selected_start}"
+                )
+            if unindexed or skipped_slots:
+                warnings.append(
+                    "analysis scope is limited to the selected partition "
+                    f"(slot {slot['slot']}: {fs_info.get('filesystem')} at "
+                    f"sector {selected_start}); other partitions and unallocated "
+                    "space are not included in the filesystem index"
                 )
             return Layout(
                 scope="partition",
@@ -154,17 +247,24 @@ def detect_layout(
                 method="mmls+fsstat",
                 details={
                     **fs_info,
+                    "offset_unit_bytes": 512,
+                    "partition_unit_bytes": unit_bytes,
                     "partition_slot": slot["slot"],
                     "partition_description": slot.get("description"),
-                    "partition_start_sectors": offset,
-                    "partition_candidates": [
-                        {
-                            "slot": item[0]["slot"],
-                            "start_sectors": item[0]["start_sectors"],
-                            "filesystem": item[2].get("filesystem"),
-                        }
-                        for item in probed
-                    ],
+                    "partition_start_sectors": selected_start,
+                    "partition_end_sectors": selected_end,
+                    "selected_partition": {
+                        "slot": slot["slot"],
+                        "start_sectors": selected_start,
+                        "end_sectors": selected_end,
+                        "length_sectors": slot.get("length_sectors"),
+                        "description": slot.get("description"),
+                        "filesystem": fs_info.get("filesystem"),
+                    },
+                    "partition_candidates": candidates,
+                    "unindexed_partitions": unindexed,
+                    "skipped_partition_slots": skipped_slots,
+                    "analysis_scope": "selected_partition",
                 },
                 warnings=warnings,
             )
@@ -194,12 +294,21 @@ def detect_layout(
             },
         )
 
+    details = {
+        **fs_info,
+        "offset_unit_bytes": 512,
+        "analysis_scope": "single_volume",
+    }
+    if not details.get("root_inode"):
+        details["root_inode"] = root_inode_for_layout(
+            Layout("volume", fs_info.get("filesystem"), 0, "fsstat", details)
+        )
     return Layout(
         scope="volume",
         filesystem=fs_info["filesystem"],
         offset_sectors=0,
         method="fsstat",
-        details=fs_info,
+        details=details,
         warnings=warnings,
     )
 
@@ -274,10 +383,13 @@ class FilesystemService:
         evidence_id: str,
         inode: int = 5,
         offset_sectors: int = 0,
+        *,
+        root_inode: int | None = None,
     ) -> DirectoryListing:
         image_path = self._validate_image(image_path)
         inode = self.policy.validate_inode(inode)
         offset_sectors = self._validate_offset(offset_sectors)
+        effective_root = 5 if root_inode is None else self.policy.validate_inode(root_inode)
 
         argv = _tsk_argv("fls", image_path, offset_sectors, ["-l"], inode)
         result = self.runner.run(
@@ -330,7 +442,11 @@ class FilesystemService:
             inode=inode,
             offset_sectors=offset_sectors,
             breadcrumb=self.breadcrumb(
-                image_path, inode, offset_sectors, evidence_id=evidence_id
+                image_path,
+                inode,
+                offset_sectors,
+                evidence_id=evidence_id,
+                root_inode=effective_root,
             ),
             entries=entries,
             warnings=warnings,
@@ -426,16 +542,19 @@ class FilesystemService:
         inode: int,
         offset_sectors: int = 0,
         evidence_id: str | None = None,
+        *,
+        root_inode: int | None = None,
     ) -> list[dict[str, Any]]:
         inode = self.policy.validate_inode(inode)
-        if inode == 5:
-            return [{"inode": 5, "name": "/"}]
+        effective_root = 5 if root_inode is None else self.policy.validate_inode(root_inode)
+        if inode == effective_root:
+            return [{"inode": effective_root, "name": "/"}]
 
         chain: list[dict[str, Any]] = []
         visited: set[int] = set()
         current = inode
         for _ in range(64):
-            if current in visited or current == 5:
+            if current in visited or current == effective_root:
                 break
             visited.add(current)
             try:
@@ -454,7 +573,7 @@ class FilesystemService:
         else:
             self._logger.warning("breadcrumb depth limit reached for inode %s", inode)
 
-        return [{"inode": 5, "name": "/"}] + list(reversed(chain))
+        return [{"inode": effective_root, "name": "/"}] + list(reversed(chain))
 
     @staticmethod
     def _claim_output(exports_dir: Path, filename: str) -> Path:
@@ -587,6 +706,15 @@ class FilesystemService:
         payload["raw_exposure_path"] = str(image_path)
         payload["case_id"] = case_id
         try:
+            out_stat = output_path.stat()
+            payload["working_copy_stat"] = {
+                "size": out_stat.st_size,
+                "mtime_ns": out_stat.st_mtime_ns,
+                "ctime_ns": out_stat.st_ctime_ns,
+            }
+        except OSError:
+            pass
+        try:
             with open(sidecar, "x", encoding="utf-8") as handle:
                 json.dump(payload, handle, indent=2, sort_keys=True)
                 handle.write("\n")
@@ -678,6 +806,15 @@ class FilesystemService:
             "stored_md5": entry.stored_md5, "stored_sha1": entry.stored_sha1,
             "computed_md5": md5.hexdigest(), "computed_sha1": sha1.hexdigest(),
             "integrity_verified": verified, "extracted_size": size, "untrusted": True})
+        try:
+            out_stat = output_path.stat()
+            payload["working_copy_stat"] = {
+                "size": out_stat.st_size,
+                "mtime_ns": out_stat.st_mtime_ns,
+                "ctime_ns": out_stat.st_ctime_ns,
+            }
+        except OSError:
+            pass
         sidecar = output_path.with_name(output_path.name + ".provenance.json")
         with open(sidecar, "x", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2, sort_keys=True); handle.write("\n")

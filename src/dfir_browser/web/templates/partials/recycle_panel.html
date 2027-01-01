@@ -2,7 +2,7 @@
 <section class="card recycle-card" id="recycle-panel"
          data-recycle-panel>
   <div class="detail-head">
-    <h3>Recycle Bin metadata</h3>
+    <h3>Metadata Thùng rác</h3>
     {% if r and r.is_recycle_entry %}
       {% if r.kind == 'info' %}
       <span class="badge kind">$I record</span>
@@ -17,25 +17,25 @@
 
   {% if error %}
   <div class="alert error" role="alert">
-    <strong>Recycle metadata could not be read.</strong>
+    <strong>Không thể đọc metadata Thùng rác.</strong>
     <p class="small-note">{{ error }}</p>
   </div>
   {% elif not r or not r.is_recycle_entry %}
-  <p class="muted small-note">This entry is not inside a Recycle Bin.</p>
+  <p class="muted small-note">Mục này không nằm trong Thùng rác.</p>
   {% else %}
 
   {% if r.deleted_time_utc %}
   <dl class="file-facts">
-    <dt>Deleted at (UTC)</dt>
+    <dt>Xóa lúc (UTC)</dt>
     <dd>
       <strong>{{ r.deleted_time_utc }}</strong>
       <div class="muted small-note">source: {{ r.deletion_source }}</div>
     </dd>
-    <dt>Original path</dt>
-    <dd><code>{{ r.original_path or "not recorded" }}</code></dd>
+    <dt>Đường dẫn gốc</dt>
+    <dd><code>{{ r.original_path or "chưa ghi" }}</code></dd>
     <dt>Original size</dt>
     <dd>{{ r.original_size|filesize }}{% if r.original_size is not none %} ({{ r.original_size }} bytes){% endif %}</dd>
-    <dt>Owner SID</dt>
+    <dt>Chủ sở hữu SID</dt>
     <dd><code>{{ r.sid or r.sid_raw or "unknown" }}</code></dd>
     <dt>$I version</dt>
     <dd>{{ r.version }}</dd>
@@ -43,15 +43,15 @@
   {% else %}
   <div class="alert warn small-note">
     <strong>No deletion timestamp.</strong>
-    {{ r.warnings[-1] if r.warnings else "The $I record could not be read." }}
+    {{ r.warnings[-1] if r.warnings else "Không thể đọc bản ghi $I." }}
   </div>
   {% endif %}
 
   {% if r.content %}
-  <h4>$R content file</h4>
+  <h4>Tệp nội dung $R</h4>
   <dl class="file-facts">
-    <dt>Path</dt><dd><code>{{ r.content.path }}</code></dd>
-    <dt>Size</dt>
+    <dt>Đường dẫn</dt><dd><code>{{ r.content.path }}</code></dd>
+    <dt>Kích thước</dt>
     <dd>
       {{ r.content.size|filesize }}
       {% if r.original_size is not none and r.content.size is not none %}
@@ -62,33 +62,33 @@
         {% endif %}
       {% endif %}
     </dd>
-    <dt>Allocation</dt>
+    <dt>Phân bổ</dt>
     <dd>
-      {% if r.content.deleted %}<span class="badge deleted">deleted</span>
-      {% elif r.content.allocated %}<span class="badge ok">allocated</span>
-      {% else %}<span class="badge unalloc">unallocated</span>{% endif %}
+      {% if r.content.deleted %}<span class="badge deleted">đã xóa</span>
+      {% elif r.content.allocated %}<span class="badge ok">đã cấp phát</span>
+      {% else %}<span class="badge unalloc">chưa cấp phát</span>{% endif %}
     </dd>
   </dl>
   <div class="entry-actions">
     <button type="button" class="tree-btn"
             data-tree-open-id="{{ r.content.entry_id }}">
-      Open $R content entry
+      Mở mục nội dung $R
     </button>
   </div>
   {% elif r.kind == 'info' %}
   <p class="muted small-note">
-    No matching <code>$R</code> content file remains in this directory.
+    Không còn tệp nội dung <code>$R</code> nào khớp trong thư mục này.
   </p>
   {% endif %}
 
   <details class="raw-block">
-    <summary>Indexed timestamps for this entry</summary>
+    <summary>Thời gian đã index cho mục này</summary>
     <dl class="file-facts">
-      <dt>Created</dt><dd>{{ r.index_timestamps.created or "not recorded" }}</dd>
-      <dt>Modified</dt><dd>{{ r.index_timestamps.modified or "not recorded" }}</dd>
-      <dt>MFT modified</dt><dd>{{ r.index_timestamps.mft_modified or "not recorded" }}</dd>
-      <dt>Accessed</dt><dd>{{ r.index_timestamps.accessed or "not recorded" }}</dd>
-      <dt>Allocation</dt>
+      <dt>Tạo lúc</dt><dd>{{ r.index_timestamps.created or "chưa ghi" }}</dd>
+      <dt>Sửa đổi</dt><dd>{{ r.index_timestamps.modified or "chưa ghi" }}</dd>
+      <dt>MFT modified</dt><dd>{{ r.index_timestamps.mft_modified or "chưa ghi" }}</dd>
+      <dt>Truy cập lúc</dt><dd>{{ r.index_timestamps.accessed or "chưa ghi" }}</dd>
+      <dt>Phân bổ</dt>
       <dd>
         {% if r.index_timestamps.deleted %}deleted / unallocated
         {% elif r.index_timestamps.allocated %}allocated
@@ -96,14 +96,14 @@
       </dd>
     </dl>
     <p class="muted small-note">
-      These are filesystem timestamps, not the deletion time. Only the
+      Đây là thời gian hệ thống tệp, không phải thời điểm xóa. Chỉ
       <code>$I</code> record stores when the item was recycled.
     </p>
   </details>
 
   {% if r.warnings %}
   <div class="alert warn small-note">
-    <strong>Notes</strong>
+    <strong>Ghi chú</strong>
     <ul>{% for warning in r.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   </div>
   {% endif %}

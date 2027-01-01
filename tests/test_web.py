@@ -208,6 +208,7 @@ def make_index_status(
     *,
     entries_indexed: int = 0,
     parse_errors: int = 0,
+    unresolved: int = 0,
     stale: bool = False,
     complete: bool | None = None,
     warning: str | None = None,
@@ -215,7 +216,7 @@ def make_index_status(
     found = status != "pending"
     queryable = found and not stale and status in {"ready", "incomplete"}
     if complete is None:
-        complete = status == "ready" and parse_errors == 0 and not stale
+        complete = status == "ready" and parse_errors == 0 and unresolved == 0 and not stale
     if warning is None:
         warning = {
             "pending": "Filesystem index has not been built.",
@@ -236,6 +237,7 @@ def make_index_status(
         entries_seen=entries_indexed,
         entries_indexed=entries_indexed,
         parse_errors=parse_errors,
+        unresolved=unresolved,
         deleted_files=3,
         deleted_directories=1,
         allocated_files=10,
@@ -323,7 +325,7 @@ class FakeEvidence:
             raise EvidenceNotFound(f"unknown evidence id: {evidence_id}")
         return self.record
 
-    def register(self, path: str):
+    def register(self, path: str, *, case_id: str = "case01"):
         self.registered_paths.append(path)
         return self.record
 
@@ -345,7 +347,9 @@ class FakeFilesystem:
         self.metadata = metadata
         self.extraction = extraction
 
-    def list_directory(self, image, evidence_id, inode=5, offset_sectors=0):
+    def list_directory(
+        self, image, evidence_id, inode=5, offset_sectors=0, *, root_inode=None
+    ):
         return self.listing
 
     def stat(self, image, evidence_id, inode, offset_sectors=0):
@@ -515,7 +519,8 @@ def test_index_static_assets_and_health(tmp_path: Path) -> None:
     client = make_real_client(tmp_path)[0]
     response = client.get("/")
     assert response.status_code == 200
-    assert "Add a file" in response.text
+    assert "Thêm chứng cứ" in response.text
+    assert response.headers["referrer-policy"] == "same-origin"
     assert CSRF_RE.search(response.text)
     assert "dfir_session" in response.headers.get("set-cookie", "")
     assert client.get("/static/htmx.min.js").status_code == 200
@@ -531,7 +536,7 @@ def test_invalid_host_rejected(tmp_path: Path) -> None:
 
 def test_registration_requires_csrf(tmp_path: Path) -> None:
     client, evidence = make_fake_client(tmp_path)
-    response = client.post("/evidence", data={"path": "/anything.E01"})
+    response = client.post("/evidence", data={"case_id": "case01", "path": "/anything.E01"})
     assert response.status_code == 403
     assert evidence.registered_paths == []
 
@@ -541,7 +546,7 @@ def test_registration_with_valid_csrf(tmp_path: Path) -> None:
     token = get_csrf(client)
     response = client.post(
         "/evidence",
-        data={"path": "/anything.E01", "csrf_token": token},
+        data={"case_id": "case01", "path": "/anything.E01", "csrf_token": token},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -554,7 +559,7 @@ def test_invalid_origin_rejected(tmp_path: Path) -> None:
     token = get_csrf(client)
     response = client.post(
         "/evidence",
-        data={"path": "/anything.E01", "csrf_token": token},
+        data={"case_id": "case01", "path": "/anything.E01", "csrf_token": token},
         headers={"origin": "http://evil.example"},
     )
     assert response.status_code == 403
@@ -566,7 +571,7 @@ def test_invalid_referer_rejected(tmp_path: Path) -> None:
     token = get_csrf(client)
     response = client.post(
         "/evidence",
-        data={"path": "/anything.E01", "csrf_token": token},
+        data={"case_id": "case01", "path": "/anything.E01", "csrf_token": token},
         headers={"referer": "http://evil.example/attack"},
     )
     assert response.status_code == 403
@@ -578,7 +583,7 @@ def test_allowed_origin_accepted(tmp_path: Path) -> None:
     token = get_csrf(client)
     response = client.post(
         "/evidence",
-        data={"path": "/anything.E01", "csrf_token": token},
+        data={"case_id": "case01", "path": "/anything.E01", "csrf_token": token},
         headers={"origin": "http://testserver"},
         follow_redirects=False,
     )
@@ -592,7 +597,7 @@ def test_csrf_token_is_bound_to_session(tmp_path: Path) -> None:
     client_b = TestClient(client_a.app)
     get_csrf(client_b)
     response = client_b.post(
-        "/evidence", data={"path": "/anything.E01", "csrf_token": token_a}
+        "/evidence", data={"case_id": "case01", "path": "/anything.E01", "csrf_token": token_a}
     )
     assert response.status_code == 403
     assert evidence.registered_paths == []
@@ -603,7 +608,7 @@ def test_get_browse_is_read_only(tmp_path: Path) -> None:
     response = client.get(f"/evidence/{EVIDENCE_ID}/browse?inode=5")
     assert response.status_code == 200
     assert "Users" in response.text
-    assert "LIVE RESULT" in response.text
+    assert "KẾT QUẢ TRỰC TIẾP" in response.text
 
 
 def test_truncated_listing_banner(tmp_path: Path) -> None:
@@ -614,9 +619,9 @@ def test_truncated_listing_banner(tmp_path: Path) -> None:
     client = make_fake_client(tmp_path, listing=listing)[0]
     response = client.get(f"/evidence/{EVIDENCE_ID}/browse?inode=5")
     assert response.status_code == 200
-    assert "INCOMPLETE LISTING" in response.text
-    assert "truncated" in response.text
-    assert "incomplete" in response.text
+    assert "DANH SÁCH CHƯA ĐẦY ĐỦ" in response.text
+    assert "bị cắt" in response.text
+    assert "chưa đầy đủ" in response.text
 
 
 def test_evidence_filenames_are_escaped(tmp_path: Path) -> None:
@@ -653,7 +658,7 @@ def test_stat_metadata_and_raw_are_escaped(tmp_path: Path) -> None:
     assert "<script>alert(3)</script>" not in text
     assert "&lt;script&gt;alert(2)&lt;/script&gt;" in text
     assert "&lt;script&gt;alert(3)&lt;/script&gt;" in text
-    assert "Untrusted evidence file" in text
+    assert "Tệp bằng chứng không đáng tin cậy" in text
 
 
 def test_breadcrumb_names_are_escaped(tmp_path: Path) -> None:
@@ -691,8 +696,8 @@ def test_extract_with_valid_csrf(tmp_path: Path) -> None:
         },
     )
     assert response.status_code == 200
-    assert "Extraction complete" in response.text
-    assert "untrusted" in response.text
+    assert "Trích xuất hoàn tất" in response.text
+    assert "không đáng tin cậy" in response.text
     assert (
         "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
         in response.text
@@ -715,7 +720,7 @@ def test_registration_rejects_path_outside_allowlist_with_csrf(
     outside.write_bytes(b"not an image")
     response = client.post(
         "/evidence",
-        data={"path": str(outside), "csrf_token": token},
+        data={"case_id": "case01", "path": str(outside), "csrf_token": token},
     )
     assert response.status_code == 400
     assert "outside the allowed roots" in response.text
@@ -730,11 +735,11 @@ def test_registration_adds_other_file_type_to_case_with_csrf(
     notes.write_text("x")
     response = client.post(
         "/evidence",
-        data={"path": str(notes), "csrf_token": token},
+        data={"case_id": "case01", "path": str(notes), "csrf_token": token},
     )
     assert response.status_code == 200
     assert "notes.txt" in response.text
-    assert "Case files" in response.text
+    assert "Tệp đính kèm" in response.text
 
 
 def test_main_picker_path_accepts_pcap_into_case(tmp_path: Path) -> None:
@@ -744,10 +749,10 @@ def test_main_picker_path_accepts_pcap_into_case(tmp_path: Path) -> None:
     capture.write_bytes(b"\xd4\xc3\xb2\xa1" + struct.pack("<HHiiII", 2, 4, 0, 0, 65535, 1))
     picker = client.get("/picker", params={"path": str(allowed)})
     assert "traffic.pcap" in picker.text
-    added = client.post("/evidence", data={"path": str(capture), "csrf_token": token},
+    added = client.post("/evidence", data={"path": str(capture), "csrf_token": token, "case_id": "case01"},
                         follow_redirects=False)
     assert added.status_code == 303
-    assert added.headers["location"] == "/#case-files"
+    assert added.headers["location"] == "/?case_id=case01#case-files"
     home = client.get("/")
     assert "traffic.pcap" in home.text
 
@@ -764,7 +769,7 @@ def test_index_status_card_and_build_csrf(tmp_path: Path) -> None:
     token = get_csrf(client)
     detail = client.get(f"/evidence/{EVIDENCE_ID}")
     assert detail.status_code == 200
-    assert "Build index" in detail.text
+    assert "Lập chỉ mục" in detail.text
     assert 'name="csrf_token"' in detail.text
     response = client.post(
         f"/evidence/{EVIDENCE_ID}/index",
@@ -814,10 +819,10 @@ def test_browse_from_index(tmp_path: Path) -> None:
     response = client.get(f"/evidence/{EVIDENCE_ID}/browse?path=Users")
     assert response.status_code == 200
     text = response.text
-    assert "Indexed path" in text
+    assert "Đường dẫn đã index" in text
     assert "IEUser" in text
-    assert "LIVE RESULT" not in text
-    assert "DELETED / UNALLOCATED" not in text
+    assert "KẾT QUẢ TRỰC TIẾP" not in text
+    assert "ĐÃ XÓA / CHƯA CẤP PHÁT" not in text
 
 
 def test_all_entries_page_pagination(tmp_path: Path) -> None:
@@ -833,10 +838,10 @@ def test_all_entries_page_pagination(tmp_path: Path) -> None:
     response = client.get(f"/evidence/{EVIDENCE_ID}/entries?path=")
     assert response.status_code == 200
     text = response.text
-    assert "All entries" in text
+    assert "Tất cả mục" in text
     assert "Users/Public/Downloads/SysInternals.exe" in text
-    assert "Next" in text
-    assert "DELETED / UNALLOCATED" in text
+    assert "Tiếp" in text
+    assert "ĐÃ XÓA / CHƯA CẤP PHÁT" in text
 
 
 def test_deleted_page_and_summary(tmp_path: Path) -> None:
@@ -854,10 +859,10 @@ def test_deleted_page_and_summary(tmp_path: Path) -> None:
     )
     assert response.status_code == 200
     text = response.text
-    assert "Deleted files" in text
+    assert "Tệp đã xóa" in text
     assert "SysInternals.exe" in text
-    assert "DELETED / UNALLOCATED" in text
-    assert "Deleted files" in text
+    assert "ĐÃ XÓA / CHƯA CẤP PHÁT" in text
+    assert "Tệp đã xóa" in text
 
 
 def test_incomplete_index_warning_on_deleted_page(tmp_path: Path) -> None:
@@ -874,8 +879,8 @@ def test_incomplete_index_warning_on_deleted_page(tmp_path: Path) -> None:
     )[0]
     response = client.get(f"/evidence/{EVIDENCE_ID}/deleted")
     assert response.status_code == 200
-    assert "INCOMPLETE INDEX" in response.text
-    assert "may be missing" in response.text
+    assert "INDEX CHƯA ĐẦY ĐỦ" in response.text
+    assert "có thể thiếu mục" in response.text
 
 
 def test_search_page(tmp_path: Path) -> None:
@@ -893,9 +898,9 @@ def test_search_page(tmp_path: Path) -> None:
     )
     assert response.status_code == 200
     text = response.text
-    assert "Search" in text
+    assert "Tìm kiếm" in text
     assert "Users/Public/Downloads/SysInternals.exe" in text
-    assert "DELETED / UNALLOCATED" in text
+    assert "ĐÃ XÓA / CHƯA CẤP PHÁT" in text
 
 
 def test_invalid_search_page_size_is_reported(tmp_path: Path) -> None:
@@ -916,7 +921,7 @@ def test_index_required_panel(tmp_path: Path) -> None:
     )[0]
     response = client.get(f"/evidence/{EVIDENCE_ID}/deleted")
     assert response.status_code == 200
-    assert "Filesystem index required" in response.text
+    assert "Cần index hệ thống tệp" in response.text
     assert "running" in response.text
 
 
@@ -937,11 +942,15 @@ def test_entries_table_escapes_paths(tmp_path: Path) -> None:
 
 
 class FakeIndexStore:
-    def __init__(self, rows):
+    def __init__(self, rows, unresolved_rows=None):
         self.rows = rows
+        self.unresolved_rows = list(unresolved_rows or [])
 
     def list_parse_errors(self, evidence_id, scan_id, limit=20):
         return list(self.rows)
+
+    def list_unresolved(self, evidence_id, scan_id, limit=20):
+        return list(self.unresolved_rows)
 
 
 def test_index_warnings_stay_visible_outside_collapsed_diagnostics(tmp_path: Path) -> None:
@@ -991,6 +1000,47 @@ def test_index_card_lists_skipped_fls_lines(tmp_path: Path) -> None:
     response = client.get(f"/evidence/{EVIDENCE_ID}")
     assert response.status_code == 200
     assert "Filesystem index is incomplete: 1 of 326720" in response.text
-    assert "Skipped fls lines (1)" in response.text
+    assert "Dòng fls bị bỏ qua (1)" in response.text
     assert "line has an empty basename" in response.text
     assert "29882" in response.text
+
+
+def test_index_card_lists_unresolved_fls_lines(tmp_path: Path) -> None:
+    status = make_index_status(
+        "incomplete",
+        entries_indexed=1,
+        parse_errors=0,
+        unresolved=1,
+        warning=(
+            "Filesystem index is incomplete: 1 of 2 entries were unresolved "
+            "(for example a path ending in '/' with no basename) (50.0000%). "
+            "1 entries are searchable; raw unresolved records are retained below."
+        ),
+    )
+    store = FakeIndexStore(
+        [],
+        unresolved_rows=[
+            {
+                "line_no": 3,
+                "raw_path": "home/user/cache/entries/",
+                "reason": "line has an empty basename (path ends with '/')",
+                "inode": 3146616,
+                "fls_type": "-/-",
+                "size": 0,
+                "raw_line": "-/- * 3146616:\thome/user/cache/entries/",
+                "truncated": False,
+            }
+        ],
+    )
+    client = make_fake_client(
+        tmp_path,
+        indexer=FakeIndexer(status=status),
+        status=status,
+        index_store=store,
+    )[0]
+    response = client.get(f"/evidence/{EVIDENCE_ID}")
+    assert response.status_code == 200
+    assert "Dòng fls chưa phân giải (1)" in response.text
+    assert "home/user/cache/entries/" in response.text
+    assert "Không tên, phần mở rộng hay loại mục nào được bịa" in response.text
+    assert "Dòng chưa phân giải" in response.text

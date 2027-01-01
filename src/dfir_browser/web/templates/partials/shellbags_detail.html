@@ -2,11 +2,11 @@
   <div class="detail-head">
     <h3>{{ node.name or "(unnamed)" }}</h3>
     <span class="badge kind">{{ node.type_name }}</span>
-    {% if node.is_device %}<span class="badge ok">device</span>{% endif %}
+    {% if node.is_device %}<span class="badge ok">thiết bị</span>{% endif %}
   </div>
 
   {% if node.breadcrumb and node.breadcrumb|length > 1 %}
-  <nav class="shellbags-breadcrumb small-note" aria-label="Shellbag detail path">
+  <nav class="shellbags-breadcrumb small-note" aria-label="Đường dẫn chi tiết Shellbag">
     {% for crumb in node.breadcrumb %}
       {% if not loop.last %}<span>{{ crumb.name or "(unnamed)" }}</span><span aria-hidden="true">›</span>{% endif %}
     {% endfor %}
@@ -14,61 +14,60 @@
   {% endif %}
 
   <dl class="file-facts">
-    <dt>Full path</dt><dd><code>{{ node.path or "not recorded" }}</code></dd>
-    {% if node.device_path %}<dt>Device path</dt><dd><code>{{ node.device_path }}</code></dd>{% endif %}
-    {% if node.drive %}<dt>Drive</dt><dd>{{ node.drive }}</dd>{% endif %}
-    {% if node.volume_label %}<dt>Volume label</dt><dd>{{ node.volume_label }}</dd>{% endif %}
-    {% if node.guid %}<dt>Item GUID</dt><dd><code>{{ node.guid }}</code></dd>{% endif %}
-    {% if node.size_bytes %}<dt>Item size</dt><dd>{{ node.size_bytes }} bytes</dd>{% endif %}
-    <dt>User SID</dt><dd><code>{{ node.user_sid or "unknown" }}</code></dd>
-    <dt>BagMRU last write</dt>
+    <dt>Đường dẫn đầy đủ</dt><dd><code>{{ node.path or "chưa ghi" }}</code></dd>
+    {% if node.device_path %}<dt>Đường dẫn thiết bị</dt><dd><code>{{ node.device_path }}</code></dd>{% endif %}
+    {% if node.drive %}<dt>Ổ đĩa</dt><dd>{{ node.drive }}</dd>{% endif %}
+    {% if node.volume_label %}<dt>Nhãn volume</dt><dd>{{ node.volume_label }}</dd>{% endif %}
+    {% if node.guid %}<dt>GUID mục</dt><dd><code>{{ node.guid }}</code></dd>{% endif %}
+    {% if node.size_bytes %}<dt>Kích thước mục</dt><dd>{{ node.size_bytes }} bytes</dd>{% endif %}
+    <dt>SID người dùng</dt><dd><code>{{ node.user_sid or "unknown" }}</code></dd>
+    <dt>Ghi cuối BagMRU</dt>
     <dd>
-      {{ node.key_last_write_utc or "not recorded" }}
+      {{ node.key_last_write_utc or "chưa ghi" }}
       <div class="muted small-note">
-        Registry key write time: when this shellbag entry was last updated.
+        Thời gian ghi key Registry: lần cập nhật cuối của mục shellbag này.
       </div>
     </dd>
-    <dt>Item type</dt><dd>0x{{ "%02x"|format(node.item_type) }} · {{ node.type_name }}</dd>
-    <dt>Name source</dt>
+    <dt>Loại mục</dt><dd>0x{{ "%02x"|format(node.item_type) }} · {{ node.type_name }}</dd>
+    <dt>Tên nguồn</dt>
     <dd>
       {% if node.name_source == 'utf16' %}
-      decoded from embedded UTF-16 data
+      giải mã từ dữ liệu UTF-16 nhúng
       {% elif node.name_source %}
       {{ node.name_source }}
       {% else %}
-      not decoded{% endif %}
+      chưa giải mã{% endif %}
     </dd>
-    {% if node.mru_rank is not none %}<dt>MRU rank</dt><dd>{{ node.mru_rank }}</dd>{% endif %}
+    {% if node.mru_rank is not none %}<dt>Thứ hạng MRU</dt><dd>{{ node.mru_rank }}</dd>{% endif %}
   </dl>
 
   {% if node.embedded_timestamps %}
-  <h4>Embedded item timestamps</h4>
+  <h4>Thời gian nhúng trong mục</h4>
   <ul class="small-note">
     {% for stamp in node.embedded_timestamps %}<li>{{ stamp }}</li>{% endfor %}
   </ul>
   <p class="muted small-note">
-    Stored inside the shell item itself. Ordering and meaning vary between
-    Windows versions; treat them as supporting detail, not as the access time.
+    Lưu bên trong shell item. Thứ tự và ý nghĩa khác nhau giữa các phiên bản Windows; hãy coi đây là chi tiết hỗ trợ, không phải thời gian truy cập.
   </p>
   {% endif %}
 
-  <h4>Registry source</h4>
+  <h4>Nguồn Registry</h4>
   <dl class="file-facts">
     <dt>Hive</dt><dd><code>{{ node.hive_id }}</code></dd>
     <dt>Key</dt><dd><code>{{ node.registry_key_path }}</code></dd>
-    <dt>Value</dt><dd><code>{{ node.registry_value_name }}</code></dd>
+    <dt>Giá trị</dt><dd><code>{{ node.registry_value_name }}</code></dd>
     {% if node.registry %}
-    <dt>Registry index</dt>
+    <dt>Index Registry</dt>
     <dd>
       {% if node.registry.key_id %}
       <button type="button" class="link"
               hx-get="/registry/hives/{{ node.registry.hive_id }}/key/{{ node.registry.key_id }}"
               hx-target="#tab-content" hx-swap="innerHTML"
               data-shellbag-open-registry="{{ node.registry.hive_id }}">
-        Open BagMRU key in Registry Explorer
+        Mở key BagMRU trong Registry Explorer
       </button>
       {% else %}
-      <span class="muted">key is not in the registry index (hive not parsed)</span>
+      <span class="muted">key không có trong index Registry (hive chưa phân tích)</span>
       {% endif %}
     </dd>
     {% endif %}
@@ -76,21 +75,20 @@
 
   <div class="entry-actions">
     <button type="button" class="tree-btn"
-            data-shellbag-copy-path="{{ node.path or '' }}">Copy path</button>
+            data-shellbag-copy-path="{{ node.path or '' }}">Sao chép đường dẫn</button>
     <a class="tree-btn"
        href="/evidence/{{ node.evidence_id }}/shellbags/export?format=json&q={{ (node.name or '')|urlencode }}">
-      Export match
+      Xuất kết quả khớp
     </a>
   </div>
 
   {% if node.warnings %}
   <div class="alert warn small-note">
-    <strong>Notes</strong>
+    <strong>Ghi chú</strong>
     <ul>{% for warning in node.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
   <p class="muted small-note">
-    ShellBags show that a folder or device was viewed in Explorer. They do not
-    prove any file operation.
+    ShellBags cho thấy một thư mục hoặc thiết bị đã được xem trong Explorer. Chúng không chứng minh bất kỳ thao tác tệp nào.
   </p>
 </div>

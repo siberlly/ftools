@@ -31,6 +31,10 @@ from .shellbags.service import ShellbagService
 from .investigation import InvestigationService
 from .cases import CaseManager
 from .pcap_service import PcapService
+from .memory.store import MemoryStore
+from .memory.service import MemoryService
+from .platform.service import PlatformService
+from .live_investigation.service import LiveInvestigationService
 
 
 @dataclass(slots=True)
@@ -62,8 +66,16 @@ class Services:
     investigation: InvestigationService
     cases: CaseManager
     pcap: PcapService
+    memory: MemoryService
+    platform: PlatformService | None = None
+    live_investigation: LiveInvestigationService | None = None
+    query_jobs: Any = None
+    assets: Any = None
 
     def cleanup(self) -> None:
+        if self.query_jobs is not None:
+            self.query_jobs.cleanup()
+        self.memory.cleanup()
         self.shellbags.cleanup()
         self.recycle_bin.cleanup()
         self.preview.cleanup()
@@ -115,6 +127,7 @@ def build_services(settings: Settings | None = None) -> Services:
         policy=policy,
         runner=runner,
         registry=registry,
+        cases=cases,
         provider=provider,
         filesystem=filesystem,
         settings=settings,
@@ -176,6 +189,7 @@ def build_services(settings: Settings | None = None) -> Services:
         index_store=index_store,
         audit=audit,
         store=evtx_store,
+        cases=cases,
     )
     browser_store = BrowserStore(settings.browser_database())
     browser_store.ensure_schema()
@@ -230,10 +244,22 @@ def build_services(settings: Settings | None = None) -> Services:
             registry_store, evidence_id, entry_id
         )
     )
-    investigation = InvestigationService(settings, type("InvestigationDeps", (), {"indexer": indexer, "evidence": evidence})())
+    investigation = InvestigationService(
+        settings,
+        type("InvestigationDeps", (), {"indexer": indexer, "evidence": evidence, "audit": audit})(),
+        audit=audit,
+    )
     pcap = PcapService(settings.var_dir / "index" / "pcap.db")
     preview.pcap_service = pcap
-    return Services(
+    memory = MemoryService(
+        settings=settings,
+        policy=policy,
+        evidence=evidence,
+        runner=runner,
+        audit=audit,
+        store=MemoryStore(settings.memory_database()),
+    )
+    services = Services(
         settings=settings,
         policy=policy,
         runner=runner,
@@ -261,7 +287,15 @@ def build_services(settings: Settings | None = None) -> Services:
         investigation=investigation,
         cases=cases,
         pcap=pcap,
+        memory=memory,
     )
+    services.platform = PlatformService(services)
+    services.live_investigation = LiveInvestigationService(services)
+    from .query_jobs import QueryJobs
+    services.query_jobs = QueryJobs(services)
+    from .asset_registry import AssetRegistry
+    services.assets = AssetRegistry(services)
+    return services
 
 
 def configure_logging() -> None:

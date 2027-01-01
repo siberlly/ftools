@@ -1,40 +1,38 @@
 <div class="browser-view" data-browser-root>
   <div class="detail-head">
-    <h2>Browser artifacts</h2>
-    <span class="muted">{{ result.total }} candidate(s)</span>
+    <h2>Artifact trình duyệt</h2>
+    <span class="muted">{{ result.total }} ứng viên</span>
   </div>
   <p class="muted small-note">
-    Artifacts are detected from the filesystem index by known browser profile
-    paths. Parsing runs offline on a read-only working copy. URLs, titles and
-    paths are untrusted evidence and are never opened or fetched.
+    Artifact được phát hiện từ index hệ thống tệp theo đường dẫn profile trình duyệt đã biết. Phân tích chạy offline trên bản sao làm việc chỉ đọc. URL, tiêu đề và đường dẫn là dữ liệu không đáng tin cậy và không bao giờ được mở hay tải.
   </p>
   <div class="registry-toolbar">
     {% if include_deleted %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ record.evidence_id }}/browser?include_deleted=0"
-            hx-target="#tab-content" hx-swap="innerHTML">Hide deleted artifacts</button>
+            hx-target="#tab-content" hx-swap="innerHTML">Ẩn artifact đã xóa</button>
     {% else %}
     <button type="button" class="tree-btn"
             hx-get="/evidence/{{ record.evidence_id }}/browser?include_deleted=1"
-            hx-target="#tab-content" hx-swap="innerHTML">Show deleted artifacts</button>
+            hx-target="#tab-content" hx-swap="innerHTML">Hiện artifact đã xóa</button>
     {% endif %}
     <span class="muted small-note">
-      Index jobs are bounded and run one artifact at a time.
+      Tác vụ index có giới hạn và chạy từng artifact một.
     </span>
   </div>
 
   {% if result.coverage %}
   <div class="table-wrap">
     <table class="listing compact browser-coverage">
-      <thead><tr><th>Expected artifact</th><th>Status</th><th class="num">Candidates</th><th class="num">Indexed</th><th>Users</th></tr></thead>
+      <thead><tr><th>Artifact mong đợi</th><th>Trạng thái</th><th class="num">Ứng viên</th><th class="num">Đã index</th><th>Người dùng</th></tr></thead>
       <tbody>
         {% for item in result.coverage %}
         <tr>
           <td><code>{{ item.artifact_type }}</code><div class="muted small-note">{{ item.label }}</div></td>
           <td>
-            {% if item.status == 'indexed' %}<span class="badge ok">indexed</span>
-            {% elif item.status == 'present' %}<span class="badge kind">present, not indexed</span>
-            {% else %}<span class="badge unalloc">not present</span>{% endif %}
+            {% if item.status == 'indexed' %}<span class="badge ok">Đã index</span>
+            {% elif item.status == 'present' %}<span class="badge kind">Chưa index</span>
+            {% else %}<span class="badge unalloc">Không có</span>{% endif %}
           </td>
           <td class="num">{{ item.candidates }}</td>
           <td class="num">{{ item.indexed }}</td>
@@ -45,8 +43,7 @@
     </table>
   </div>
   <p class="muted small-note">
-    <code>not present</code> means no supported profile path of that type was
-    found in this evidence. It is not an error.
+    <code>not present</code> nghĩa là không tìm thấy đường dẫn profile được hỗ trợ trong bằng chứng này. Đây không phải lỗi.
   </p>
   {% endif %}
 
@@ -55,10 +52,10 @@
     <table class="listing compact">
       <thead>
         <tr>
-          <th>User</th><th>Browser / profile</th><th>Artifact</th>
-          <th>Evidence path</th><th class="num">Size</th><th class="num">MFT</th>
-          <th>Sidecars</th><th>Allocation</th><th>Index</th>
-          <th class="num">Records</th><th>Time range</th><th>Actions</th>
+          <th>Người dùng</th><th>Trình duyệt / profile</th><th>Artifact</th>
+          <th>Đường dẫn bằng chứng</th><th class="num">Kích thước</th><th class="num">MFT</th>
+          <th>Tệp đi kèm</th><th>Phân bổ</th><th>Index</th>
+          <th class="num">Bản ghi</th><th>Khoảng thời gian</th><th>Hành động</th>
         </tr>
       </thead>
       <tbody>
@@ -71,8 +68,8 @@
           </td>
           <td class="name">
             {{ item.artifact_type }}
-            {% if item.deleted %}<span class="badge deleted">deleted</span>{% endif %}
-            {% if not item.parser_supported %}<span class="badge unalloc">backend unavailable</span>{% endif %}
+            {% if item.deleted %}<span class="badge deleted">đã xóa</span>{% endif %}
+            {% if not item.parser_supported %}<span class="badge unalloc">backend không khả dụng</span>{% endif %}
           </td>
           <td class="name"><code>{{ item.path }}</code></td>
           <td class="num">{{ item.size|filesize }}</td>
@@ -81,13 +78,19 @@
             {% if item.sidecars %}{{ item.sidecars|join(", ") }}{% else %}—{% endif %}
           </td>
           <td>
-            {% if item.allocated %}<span class="badge ok">allocated</span>
-            {% else %}<span class="badge unalloc">unallocated</span>{% endif %}
+            {% if item.allocated %}<span class="badge ok">đã cấp phát</span>
+            {% else %}<span class="badge unalloc">chưa cấp phát</span>{% endif %}
           </td>
           <td>
-            {% if item.state %}
-            <span class="badge {% if item.state == 'ready' %}ok{% elif item.state == 'partial' %}unalloc{% elif item.state in ('failed','interrupted') %}deleted{% else %}kind{% endif %}">{{ item.state }}</span>
-            {% else %}<span class="muted">not indexed</span>{% endif %}
+            {% if not item.parser_supported %}
+            <span class="badge unalloc">Không hỗ trợ</span>
+            {% elif item.state == 'ready' %}<span class="badge ok">Sẵn sàng</span>
+            {% elif item.state == 'partial' %}<span class="badge unalloc">Một phần · lỗi phân tích</span>
+            {% elif item.state == 'failed' %}<span class="badge deleted">Phân tích lỗi</span>
+            {% elif item.state == 'running' %}<span class="badge kind">Đang chạy</span>
+            {% elif item.state == 'queued' %}<span class="badge kind">Đang chờ</span>
+            {% elif item.state == 'interrupted' %}<span class="badge deleted">Bị gián đoạn</span>
+            {% else %}<span class="muted">Chưa index</span>{% endif %}
           </td>
           <td class="num">{{ item.records_indexed }}</td>
           <td class="nowrap small-note">{{ item.modified_time or "" }}</td>
@@ -96,20 +99,20 @@
               {% if item.state in ('ready','partial') and item.artifact_id %}
               <button type="button" class="link"
                       hx-get="/browser/artifacts/{{ item.artifact_id }}"
-                      hx-target="#tab-content" hx-swap="innerHTML">Open</button>
+                      hx-target="#tab-content" hx-swap="innerHTML">Mở</button>
               {% endif %}
               <form hx-post="/evidence/{{ record.evidence_id }}/browser/{{ item.entry_id }}/index"
                     hx-target="#browser-status-{{ item.entry_id }}" hx-swap="innerHTML"
-                    {% if item.state in ('ready','partial') %}hx-confirm="Rebuild the browser index for {{ item.name }}?"{% endif %}>
+                    {% if item.state in ('ready','partial') %}hx-confirm="Xây dựng lại index trình duyệt cho {{ item.name }}?"{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="rebuild" value="{% if item.state in ('ready','partial') %}1{% else %}0{% endif %}">
                 <input type="hidden" name="recover_sidecars" value="1">
-                <button type="submit" class="link">{% if item.state in ('ready','partial') %}Rebuild{% else %}Build index{% endif %}</button>
+                <button type="submit" class="link">{% if item.state in ('ready','partial') %}Rebuild{% else %}Xây dựng index{% endif %}</button>
               </form>
               <button type="button" class="link" data-reveal-entry="{{ item.entry_id }}"
-                      title="Reveal this artifact in the filesystem tree">Reveal</button>
+                      title="Hiển thị artifact này trong cây hệ thống tệp">Hiển thị</button>
               <button type="button" class="link" data-browser-metadata="{{ item.entry_id }}"
-                      data-browser-path="{{ item.path }}">Metadata</button>
+                      data-browser-path="{{ item.path }}">Siêu dữ liệu</button>
             </div>
             <div id="browser-status-{{ item.entry_id }}" class="registry-status-slot"></div>
           </td>
@@ -120,17 +123,16 @@
   </div>
   {% else %}
   <p class="muted">
-    No supported browser artifacts were found in this evidence. Expected paths:
-    WebCacheV01.dat, Chromium/Edge <code>User Data/&lt;profile&gt;/History</code>,
+    Không tìm thấy artifact trình duyệt được hỗ trợ trong bằng chứng này. Đường dẫn mong đợi: WebCacheV01.dat, Chromium/Edge <code>User Data/&lt;profile&gt;/Lịch sử</code>,
     Firefox <code>places.sqlite</code>.
   </p>
   {% endif %}
 
   <details class="triage-block">
-    <summary>Investigation presets ({{ presets|length }})</summary>
+    <summary>Mẫu điều tra ({{ presets|length }})</summary>
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Preset</th><th>Rule</th><th>Reason</th><th>Limitations</th></tr></thead>
+        <thead><tr><th>Mẫu</th><th>Quy tắc</th><th>Lý do</th><th>Giới hạn</th></tr></thead>
         <tbody>
           {% for preset in presets %}
           <tr>
@@ -144,7 +146,7 @@
       </table>
     </div>
     <p class="muted small-note">
-      Presets are rule-based indicators, not malware verdicts.
+      Mẫu chỉ là chỉ báo dựa trên quy tắc, không phải kết luận malware.
     </p>
   </details>
 </div>

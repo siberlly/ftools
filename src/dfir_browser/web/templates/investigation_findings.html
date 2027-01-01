@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Findings Explorer — DFIR Browser{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Findings Explorer</h1>
+    <p class="page-summary">Tổng hợp phát hiện từ memory analysis, static triage và quan sát browser. Đây là manh mối heuristic, không phải kết luận malware.</p>
+  </div>
+  <a class="tree-btn" href="/investigation{% if case_id %}?case_id={{ case_id|urlencode }}{% endif %}">← Dashboard</a>
+</header>
+
+<section class="card">
+  <form class="form" method="get" action="/investigation/findings">
+    <label>Vụ việc
+      <select name="case_id">
+        <option value="">(tất cả)</option>
+        {% for c in cases %}<option value="{{ c.case_id }}"{% if c.case_id == case_id %} selected{% endif %}>{{ c.name }} ({{ c.case_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Evidence ID <input name="evidence_id" value="{{ evidence_id }}" placeholder="ev_..." autocomplete="off"></label>
+    <label>Mức độ <input name="severity" value="{{ severity }}" placeholder="critical,high,medium,low,info"></label>
+    <label>Nhóm <input name="category" value="{{ category }}" placeholder="vd: yara_match"></label>
+    <label>Nguồn <input name="source" value="{{ source }}" placeholder="vd: memory, triage"></label>
+    <label>Từ khóa <input name="query" value="{{ query }}" autocomplete="off"></label>
+    <button type="submit">Lọc findings</button>
+  </form>
+</section>
+
+{% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+
+{% if result %}
+<section class="card" aria-labelledby="findings-result-heading">
+  <div class="detail-head">
+    <div>
+      <h2 id="findings-result-heading">Findings</h2>
+      <p class="muted small-note">{{ result.summary }}</p>
+    </div>
+    <span class="badge kind">{{ result.data.counts.total }} finding</span>
+  </div>
+  {% for warning in result.warnings %}<div class="alert warn" role="status">{{ warning }}</div>{% endfor %}
+  {% if result.data.counts.by_severity %}
+  <p class="small-note muted">
+    {% for sev, count in result.data.counts.by_severity.items() %}<span class="badge">{{ sev }}: {{ count }}</span> {% endfor %}
+  </p>
+  {% endif %}
+  {% if result.data['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Mức độ</th><th>Nhóm / nguồn</th><th>Tiêu đề &amp; mô tả</th><th>Tin cậy</th><th>Bằng chứng</th><th>Thời gian</th><th>Chi tiết</th></tr></thead>
+      <tbody>
+      {% for f in result.data['items'] %}
+        <tr>
+          <td><span class="badge kind">{{ f.severity }}</span></td>
+          <td>{{ f.category }}<div class="small-note muted">{{ f.subsystem }}{% if f.source_plugin %} · {{ f.source_plugin }}{% endif %}</div></td>
+          <td><strong>{{ f.title }}</strong><div class="small-note muted"><code>{{ f.finding_id }}</code></div><div class="small-note">{{ f.description }}</div>
+            {% if f.limitations %}<p class="small-note muted"><strong>Giới hạn:</strong> {{ f.limitations }}</p>{% endif %}</td>
+          <td>{{ f.confidence }}<div class="small-note muted">{{ f.classification or '—' }}</div></td>
+          <td class="small-note">{{ f.evidence_id or '—' }}{% if f.job_id %}<div class="muted">{{ f.job_id }}</div>{% endif %}</td>
+          <td class="small-note">{{ f.timestamp or '—' }}</td>
+          <td>
+            <details>
+              <summary>Supporting evidence</summary>
+              <pre class="small-note">{{ f.supporting_evidence|tojson(indent=2) }}</pre>
+              <pre class="small-note">{{ f.provenance|tojson(indent=2) }}</pre>
+            </details>
+            {% if f.target_url and f.target_url.startswith('/') %}<a class="tree-btn" href="{{ f.target_url }}">Mở nguồn</a>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if result.pagination and result.pagination.pages > 1 %}
+  <nav class="entry-actions" aria-label="Phân trang">
+    {% if result.pagination.page > 1 %}
+    <a class="tree-btn" href="/investigation/findings?case_id={{ case_id|urlencode }}&evidence_id={{ evidence_id|urlencode }}&severity={{ severity|urlencode }}&category={{ category|urlencode }}&source={{ source|urlencode }}&query={{ query|urlencode }}&page={{ result.pagination.page - 1 }}">← Trang trước</a>
+    {% endif %}
+    <span class="small-note muted">Trang {{ result.pagination.page }}/{{ result.pagination.pages }}</span>
+    {% if result.pagination.has_more %}
+    <a class="tree-btn" href="/investigation/findings?case_id={{ case_id|urlencode }}&evidence_id={{ evidence_id|urlencode }}&severity={{ severity|urlencode }}&category={{ category|urlencode }}&source={{ source|urlencode }}&query={{ query|urlencode }}&page={{ result.pagination.page + 1 }}">Trang sau →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}<p class="muted small-note">Không có finding phù hợp bộ lọc.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

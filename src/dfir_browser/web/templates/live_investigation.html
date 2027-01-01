@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}Live AI Investigation — DFIR Browser{% endblock %}
+{% block body_class %}live-workspace-page{% endblock %}
+{% block content %}
+<div id="live-root"
+     class="live-workspace"
+     data-case-id="{{ case_id }}"
+     data-session-id="{{ selected_session_id }}"
+     data-csrf-token="{{ csrf_token }}"
+     data-views='{{ views|tojson|forceescape }}'>
+  <div class="lu-page-heading"><div><span class="lu-eyebrow">KẾT QUẢ ĐIỀU TRA</span><h2>Live AI</h2><p>Theo dõi IOC, hiểu dấu hiệu và kiểm chứng bằng dữ liệu gốc.</p></div><a href="/?case_id={{ case_id|urlencode }}" class="tree-btn">← Về vụ việc</a></div>
+  <div class="lu-runner-note"><strong>Trao đổi trực tiếp với Agent.</strong> Trang này tập trung vào kết quả và chứng cứ Agent công bố qua MCP.</div>
+
+  <header class="live-session-header card" aria-labelledby="live-objective">
+    <div class="live-header-main">
+      <div class="live-kicker">
+        <span class="live-badge">Phiên điều tra</span>
+        <span id="live-connection-state" class="live-status live-status-offline" role="status">Đang kết nối…</span>
+        <span id="live-session-status-badge" class="badge">
+          {% if initial_state %}{{ initial_state.session.status }}{% else %}chưa có phiên{% endif %}
+        </span>
+        {% if security_warning %}{% endif %}
+      </div>
+      <h1 id="live-objective" class="live-objective">
+        {% if initial_state %}{{ initial_state.session.objective.split("\n")[0]|truncate(150) }}{% else %}Không gian điều tra trực tiếp{% endif %}
+      </h1>
+      <details class="lr-session-summary"><summary>Mục tiêu phiên</summary><p id="live-full-objective"></p></details>
+      <div class="live-meta-line">
+        <span>Phiên: <code id="live-session-id-label">{{ selected_session_id or "—" }}</code></span>
+        <span>Vụ việc: <strong id="live-case-label">{{ case_id or "—" }}</strong></span>
+        <span>Agent: <strong id="live-agent-label">{% if initial_state %}{{ initial_state.session.agent_id }}{% else %}—{% endif %}</strong></span>
+        <span>Thời gian: <strong id="live-elapsed">—</strong></span>
+        <span>Job đang chạy: <strong id="live-active-job-count">0</strong></span>
+      </div>
+      <div id="live-evidence-scope" class="live-scope-chips" aria-label="Phạm vi bằng chứng">
+        {% if initial_state and initial_state.session.evidence_ids %}
+          {% for eid in initial_state.session.evidence_ids %}<span class="live-chip">{{ eid }}</span>{% endfor %}
+        {% else %}
+          <span class="muted small-note">Chưa chọn bằng chứng.</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="live-header-controls">
+      <div class="live-mode-group" role="group" aria-label="Chế độ điều khiển giao diện">
+        <button type="button" class="live-mode-btn" data-live-mode="follow" title="Tự chuyển tới kết quả mới Agent công bố" aria-pressed="false">Theo Agent</button>
+        <button type="button" class="live-mode-btn" data-live-mode="manual" title="Tự chọn dữ liệu; Agent không đổi màn hình bạn đang xem" aria-pressed="false">Tự khám phá</button>
+        <button type="button" class="live-mode-btn" data-live-mode="presentation" title="Xem các kết quả đã công bố theo dạng trình bày" aria-pressed="false">Trình bày</button>
+      </div>
+      <div class="live-header-actions">
+        <button type="button" id="live-jump-agent" class="tree-btn live-jump-btn" hidden>Về kết quả Agent</button>
+        <button type="button" id="live-refresh-state" class="tree-btn">Làm mới</button>
+
+      </div>
+      <div id="live-sidebar-layout-controls" class="live-panel-toggles">
+        <button type="button" class="live-link-btn" data-live-toggle-panel="left" aria-pressed="true">Danh sách phiên</button>
+        <button type="button" class="live-link-btn" data-live-toggle-panel="right" aria-pressed="true">Báo cáo & hoạt động</button>
+      </div>
+    </div>
+  </header>
+
+  {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+  <div id="live-permission-warning" class="alert warn" role="status" hidden></div>
+
+  <div class="live-layout" id="live-layout">
+    <aside class="live-sidebar" id="live-sidebar" aria-label="Phiên điều tra và phạm vi bằng chứng">
+      <section class="live-panel">
+        <div class="live-panel-head">
+          <h2>Phiên điều tra</h2>
+
+        </div>
+        <nav id="live-session-list" class="live-session-list" aria-label="Danh sách phiên điều tra">
+          {% if sessions %}
+            {% for item in sessions %}
+            <a class="live-session-item{% if item.session_id == selected_session_id %} active{% endif %}"
+               href="/investigation/live?session={{ item.session_id|urlencode }}"
+               data-session-link="{{ item.session_id }}">
+              <span class="live-session-title">{{ (item.objective or "(không có mục tiêu)").split("\n")[0]|truncate(100) }}</span>
+              <span class="live-session-sub">
+                <span class="badge">{{ item.status }}</span>
+                <code>{{ item.session_id }}</code>
+              </span>
+            </a>
+            {% endfor %}
+          {% else %}
+            <p class="muted small-note">Chưa có phiên. Yêu cầu Agent tạo phiên qua MCP để công bố kết quả.</p>
+          {% endif %}
+        </nav>
+      </section>
+      <section class="live-panel">
+        <h2>Bằng chứng trong phiên</h2>
+        <div id="live-sidebar-evidence" class="live-stack-list">
+          {% if initial_state and initial_state.evidence_state['items'] %}
+            {% for item in initial_state.evidence_state['items'] %}
+            <div class="live-mini-row">
+              <a href="/evidence/{{ item.evidence_id }}">{{ item.filename or item.evidence_id }}</a>
+              <span class="badge">{{ item.status }}</span>
+            </div>
+            {% endfor %}
+          {% else %}
+            <p class="muted small-note">Chưa có bằng chứng trong phiên.</p>
+          {% endif %}
+        </div>
+        <p class="small-note"><a href="/investigation">Mở dashboard điều tra thủ công</a> · <a href="/">Danh sách bằng chứng</a></p>
+      </section>
+      <section class="live-panel">
+        <h2>Tác vụ phân tích</h2>
+        <div id="live-sidebar-jobs" class="live-stack-list">
+          <p class="muted small-note">Chưa có job được ghi nhận.</p>
+        </div>
+      </section>
+    </aside>
+
+    <section class="live-main" id="live-main" aria-label="Không gian kết quả điều tra">
+      <section class="lr-review" aria-labelledby="live-review-heading">
+        <header class="lr-review-header"><div><span class="lu-eyebrow">TỪ DẤU HIỆU ĐẾN CHỨNG CỨ</span><h2 id="live-review-heading">IOC &amp; phát hiện</h2><p>Nhận định của Agent và dữ liệu gốc được trình bày riêng để bạn đối chiếu.</p></div><span id="live-finding-count" class="lr-count">0</span></header>
+        <div class="lr-review-filters">
+          <input type="search" id="live-review-search" placeholder="Tìm IOC, hành vi, tên file…" aria-label="Tìm phát hiện và chứng cứ">
+          <div role="group" aria-label="Lọc loại chứng cứ" class="lr-type-filters">
+            <button type="button" data-review-type="all" aria-pressed="true">Tất cả</button>
+            <button type="button" data-review-type="ioc" aria-pressed="false">IOC</button>
+            <button type="button" data-review-type="log" aria-pressed="false">Log / sự kiện</button>
+            <button type="button" data-review-type="network" aria-pressed="false">Lưu lượng mạng</button>
+            <button type="button" data-review-type="file" aria-pressed="false">Tệp</button>
+          </div>
+        </div>
+        <div id="live-findings-panel" class="lr-findings" aria-live="polite"><p class="muted">Chưa có phát hiện được công bố trong phiên.</p></div>
+      </section>
+      <details class="lr-explorer"><summary>Dữ liệu phân tích &amp; bộ lọc chi tiết</summary>
+      <div class="live-main-toolbar card" id="live-toolbar">
+        <div class="live-toolbar-row">
+          <label for="live-view-select" class="live-toolbar-label">Xem dữ liệu</label>
+          <select id="live-view-select" disabled>
+            <option value="">Chọn loại dữ liệu…</option>
+            {% for view in views %}
+            <option value="{{ view.view }}">{{ view.label }}</option>
+            {% endfor %}
+          </select>
+          <label for="live-evidence-select" class="live-toolbar-label">Bằng chứng</label>
+          <select id="live-evidence-select" disabled>
+            <option value="">Tự động / mặc định</option>
+          </select>
+          <input id="live-filter-input" type="search" placeholder="Tìm trong dữ liệu đang xem…" aria-label="Tìm trong dữ liệu đang xem" disabled>
+          <button type="button" id="live-apply-filter" class="tree-btn" disabled>Tìm</button>
+          <button type="button" id="live-clear-filter" class="tree-btn" disabled>Xóa lọc</button>
+        </div>
+        <div class="live-toolbar-row live-toolbar-secondary">
+          <span id="live-manual-banner" class="small-note muted" hidden></span>
+          <span class="live-spacer"></span>
+          <div id="live-view-pagination" class="live-pagination" hidden>
+            <button type="button" id="live-page-prev" class="tree-btn">‹ Trước</button>
+            <span id="live-page-label" class="small-note muted">Trang 1</span>
+            <button type="button" id="live-page-next" class="tree-btn">Sau ›</button>
+          </div>
+          <button type="button" id="live-refresh-view" class="tree-btn" hidden>Tải dữ liệu hiện tại</button>
+        </div>
+      </div>
+      </details>
+      <div id="live-agent-banner" class="live-agent-banner" role="status" hidden></div>
+      <div id="live-presentation" class="live-presentation card" aria-live="polite">
+        <div class="live-empty-state">
+          <h2>Không gian điều tra trực tiếp</h2>
+          <p class="muted">Kết quả Agent công bố, bảng bằng chứng, timeline, đồ thị, biểu đồ và file preview sẽ xuất hiện tại đây ngay khi có dữ liệu.</p>
+        </div>
+      </div>
+      <div id="live-details" class="live-details card" hidden aria-live="polite"></div>
+    </section>
+
+    <aside class="live-right" id="live-right" aria-label="Báo cáo và nhật ký hoạt động">
+      <section class="live-panel lr-agent-status"><h2>Hoạt động Agent</h2><span id="live-agent-connection" class="small-note muted">Đang đọc trạng thái MCP…</span><p class="small-note muted">Giao việc và trao đổi trong ứng dụng Agent bạn đang sử dụng.</p></section>
+      <section class="live-panel">
+        <div class="live-panel-head">
+          <h2>Cập nhật &amp; báo cáo</h2>
+        </div>
+        <div id="live-updates-panel" class="live-updates-panel">
+          <p class="muted small-note">Chưa có cập nhật.</p>
+        </div>
+      </section>
+
+      <section class="live-panel live-activity-panel">
+        <div class="live-panel-head">
+          <h2>Nhật ký hoạt động</h2>
+          <span id="live-activity-count" class="small-note muted"></span>
+        </div>
+        <div id="live-activity-feed" class="live-activity-feed">
+          <p class="muted small-note">Chưa có hoạt động.</p>
+        </div>
+      </section>
+      <details class="live-panel live-notes-panel">
+        <summary><strong>Ghi chú &amp; bookmark</strong></summary>
+        <div id="live-notes-panel" class="live-stack-list">
+          <p class="muted small-note">Chưa có ghi chú.</p>
+        </div>
+      </details>
+    </aside>
+  </div>
+  <div id="live-toast" class="live-toast" role="status" aria-live="polite" hidden></div>
+</div>
+<link rel="stylesheet" href="/static/live-review.css?v=2">
+<script src="/static/live-evidence.js?v=2" defer></script>
+<script src="/static/live-investigation.js?v=review-2" defer></script>
+{% endblock %}

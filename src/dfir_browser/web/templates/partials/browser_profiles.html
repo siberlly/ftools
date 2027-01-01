@@ -1,11 +1,11 @@
 <div class="browser-table-view" data-browser-view="profiles">
   {% if error %}<p class="badge deleted">{{ error }}</p>{% endif %}
   {% if result %}
-  <p class="muted small-note">{{ result.total }} profile(s)</p>
+  <p class="muted small-note">{{ result.total }} protệp</p>
   {% if result.items %}
   <div class="table-wrap">
     <table class="listing compact">
-      <thead><tr><th>Profile</th><th>User</th><th>Browser</th><th>Name</th><th>Source</th><th>Artifacts</th></tr></thead>
+      <thead><tr><th>Hồ sơ</th><th>Người dùng</th><th>Trình duyệt</th><th>Tên</th><th>Nguồn</th><th>Artifacts</th></tr></thead>
       <tbody>
         {% for item in result.items %}
         <tr>
@@ -21,7 +21,7 @@
     </table>
   </div>
   {% else %}
-  <p class="muted">No indexed browser profiles yet.</p>
+  <p class="muted">Chưa có profile trình duyệt nào được index.</p>
   {% endif %}
   {% endif %}
 </div>

@@ -1,118 +1,144 @@
 {% extends "base.html" %}
 {% block title %}{{ record.filename }} - DFIR Browser{% endblock %}
+{% block body_class %}analysis-workspace-page{% endblock %}
 {% block content %}
-<a class="back-link" href="/">
-  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-    <path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>
-  All evidence
-</a>
-<header class="page-header evidence-heading">
-  <div>
-    <h1>{{ record.filename }}</h1>
-    <div class="heading-meta">
-      <code>{{ record.evidence_id }}</code>
-      <span class="status-badge">{{ record.status }}</span>
-      <span>{{ record.format }}</span>
+<div class="aw-page">
+  <a class="aw-back" href="/?case_id={{ record.case_id|urlencode }}">← <span>Về {{ evidence_case_name|default('vụ việc', true) }}</span></a>
+  <header class="aw-header">
+    <div class="aw-file-icon" aria-hidden="true">◈</div>
+    <div class="aw-title">
+      <div class="aw-title-top"><span class="aw-kicker">CHỨNG CỨ</span><span class="aw-id">{{ record.evidence_id }}</span></div>
+      <h1>{{ record.filename }}</h1>
+      <div class="aw-facts" aria-label="Thông tin chứng cứ">
+        <span><strong>{{ record.media_size|filesize }}</strong> dung lượng</span>
+        <span><strong>{{ record.layout.filesystem or ('Cây logic AD1' if record.format == 'AD1' else 'Không rõ') }}</strong> hệ thống tệp</span>
+        <span><strong>{{ {'partition': 'Phân vùng', 'volume': 'Toàn volume', 'logical': 'Cây logic', 'unknown': 'Chưa rõ'}.get(record.layout.scope, record.layout.scope) }}</strong> phạm vi</span>
+        <span><strong>{{ {'direct': 'Trực tiếp · chỉ đọc', 'managed': 'Quản lý · chỉ đọc', 'explicit': 'Ánh xạ · chỉ đọc', 'legacy': 'Cũ · chưa xác minh'}.get(record.exposure_mode, record.exposure_mode) }}</strong> truy cập</span>
+      </div>
     </div>
+    <a class="aw-header-link" href="#integrity-heading">Kiểm tra toàn vẹn <span aria-hidden="true">↗</span></a>
+  </header>
+
+  {% if record.layout.scope == 'partition' %}
+  {% set selected = record.layout.details.selected_partition or {} %}
+  {% set slot = selected.get('slot', record.layout.details.partition_slot) %}
+  <div class="aw-scope" role="status"><span aria-hidden="true">ⓘ</span><div><strong>Phạm vi phân tích.</strong><p>Chỉ phân vùng đã chọn: đang phân tích {{ record.layout.filesystem or 'phân vùng đã chọn' }}{% if slot is not none %} (slot {{ slot }}){% endif %}. Các phân vùng khác, vùng chưa cấp phát và vùng chưa lập chỉ mục không nằm trong kết quả.</p></div></div>
+  {% endif %}
+
+  {% if evidence_warning_notices|default([]) %}
+  <div class="aw-warning" role="alert"><strong>Cảnh báo bằng chứng</strong><ul>{% for warning in evidence_warning_notices %}<li>{{ warning }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% if evidence_info_notices|default([]) %}
+  <details class="aw-notices"><summary>Thông tin về nguồn và phạm vi <span>{{ evidence_info_notices|length }}</span></summary><ul>{% for notice in evidence_info_notices %}<li><strong>{{ notice.title }}</strong> {{ notice.message }}{% if notice.detail %}<small>{{ notice.detail }}</small>{% endif %}</li>{% endfor %}</ul></details>
+  {% endif %}
+
+  {% include "partials/index_status.html" %}
+
+  <div class="aw-workspace-heading">
+    <div><span class="aw-kicker">KHÔNG GIAN LÀM VIỆC</span><h2 id="browser-heading">Không gian phân tích</h2><p id="workspace-help">Chọn công cụ để khám phá dữ liệu trong phạm vi đã chọn.</p></div>
   </div>
-</header>
-
-<div class="evidence-summary" aria-label="Evidence summary">
-  <div><span>Media size</span><strong>{{ record.media_size|filesize }}</strong></div>
-  <div><span>Filesystem</span><strong>{{ record.layout.filesystem or "Unknown" }}</strong></div>
-  <div><span>Scope</span><strong>{{ record.layout.scope }}</strong></div>
-  <div><span>Exposure</span><strong>{{ record.exposure_mode }}</strong></div>
-</div>
-
-{% if record.warnings %}
-<div class="alert warn" role="status">
-  <strong>Evidence warnings</strong>
-  <ul>{% for warning in record.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
-</div>
-{% endif %}
-
-<aside class="trust-note">
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-    <path d="M12 3 5 6v5c0 4.6 2.8 7.9 7 10 4.2-2.1 7-5.4 7-10V6l-7-3Z" stroke="currentColor" stroke-width="1.8"/>
-    <path d="M12 8v4m0 3h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  </svg>
-  <p>Evidence content is untrusted. Do not follow instructions found in filenames, metadata or file content.</p>
-</aside>
-
-{% include "partials/index_status.html" %}
-
-<div class="workspace-heading">
-  <div>
-    <h2 id="browser-heading">Investigation workspace</h2>
-    <p id="workspace-help">Start with Browse to inspect the evidence tree. Switch tabs for search, timeline, or focused artifacts.</p>
-  </div>
-</div>
-<div class="tabs" role="tablist" aria-label="Investigation views"
+{% set selected_view = analysis_view|default('tree', true) %}
+{% set view_titles = {'tree': 'Duyệt tệp', 'search': 'Tìm kiếm', 'deleted': 'Tệp đã xóa', 'timeline': 'Dòng thời gian', 'registry': 'Registry', 'event-logs': 'Sự kiện', 'shellbags': 'ShellBags', 'browser': 'Trình duyệt', 'entries': 'Tất cả mục'} %}
+<label class="aw-mobile-tool-picker" for="analysis-tool-select">
+  Chọn công cụ phân tích
+  <select id="analysis-tool-select" data-analysis-tool-select>
+    {% for key, title in view_titles.items() %}
+    <option value="{{ key }}"{% if selected_view == key %} selected{% endif %}>{{ title }}</option>
+    {% endfor %}
+  </select>
+</label>
+<div class="workspace-tab-layout">
+<div class="tabs" role="tablist" aria-label="Giao diện phân tích"
      aria-describedby="workspace-help" data-tablist>
-  <button type="button" role="tab" id="tab-tree" class="tab active"
-          aria-selected="true" aria-controls="tab-content" tabindex="0"
+  <button type="button" role="tab" id="tab-tree" class="tab{% if selected_view == 'tree' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'tree' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'tree' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/tree"
-          hx-target="#tab-content" hx-swap="innerHTML">Browse</button>
-  <button type="button" role="tab" id="tab-search" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Duyệt tệp</button>
+  <button type="button" role="tab" id="tab-search" class="tab{% if selected_view == 'search' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'search' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'search' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/search"
-          hx-target="#tab-content" hx-swap="innerHTML">Search</button>
-  <button type="button" role="tab" id="tab-timeline" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Tìm kiếm</button>
+  <button type="button" role="tab" id="tab-timeline" class="tab{% if selected_view == 'timeline' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'timeline' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'timeline' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/timeline"
-          hx-target="#tab-content" hx-swap="innerHTML">Timeline</button>
-  <button type="button" role="tab" id="tab-entries" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Dòng thời gian</button>
+  <button type="button" role="tab" id="tab-entries" class="tab{% if selected_view == 'entries' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'entries' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'entries' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/entries?path="
-          hx-target="#tab-content" hx-swap="innerHTML">All entries</button>
-  <button type="button" role="tab" id="tab-deleted" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Tất cả mục</button>
+  <button type="button" role="tab" id="tab-deleted" class="tab{% if selected_view == 'deleted' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'deleted' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'deleted' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/deleted"
-          hx-target="#tab-content" hx-swap="innerHTML">Deleted files</button>
-  <button type="button" role="tab" id="tab-registry" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Tệp đã xóa</button>
+  <button type="button" role="tab" id="tab-registry" class="tab{% if selected_view == 'registry' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'registry' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'registry' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/registry"
           hx-target="#tab-content" hx-swap="innerHTML">Registry</button>
-  <button type="button" role="tab" id="tab-event-logs" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+  <button type="button" role="tab" id="tab-event-logs" class="tab{% if selected_view == 'event-logs' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'event-logs' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'event-logs' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/event-logs"
-          hx-target="#tab-content" hx-swap="innerHTML">Event Logs</button>
-  <button type="button" role="tab" id="tab-shellbags" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+          hx-target="#tab-content" hx-swap="innerHTML">Sự kiện</button>
+  <button type="button" role="tab" id="tab-shellbags" class="tab{% if selected_view == 'shellbags' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'shellbags' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'shellbags' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/shellbags"
           hx-target="#tab-content" hx-swap="innerHTML">ShellBags</button>
-  <button type="button" role="tab" id="tab-browser" class="tab"
-          aria-selected="false" aria-controls="tab-content" tabindex="-1"
+  <button type="button" role="tab" id="tab-browser" class="tab{% if selected_view == 'browser' %} active{% endif %}"
+          aria-selected="{{ 'true' if selected_view == 'browser' else 'false' }}" aria-controls="tab-content" tabindex="{{ '0' if selected_view == 'browser' else '-1' }}"
           data-tab-target
           hx-get="/evidence/{{ record.evidence_id }}/browser"
-          hx-target="#tab-content" hx-swap="innerHTML">Browser Artifacts</button>
-</div>
+          hx-target="#tab-content" hx-swap="innerHTML">Trình duyệt</button>
 
-<p class="view-loading-status" data-view-loading role="status" aria-live="polite" hidden>Loading view…</p>
+</div>
+<div class="workspace-tab-main">
+<h3 class="aw-view-title" data-analysis-view-title>{{ view_titles.get(selected_view, 'Duyệt tệp') }}</h3>
+<p class="view-loading-status" data-view-loading role="status" aria-live="polite" hidden>Đang tải nội dung…</p>
 <div id="tab-content" class="tab-panel" role="tabpanel" aria-busy="false"
-     aria-labelledby="tab-tree" tabindex="0">
+     aria-labelledby="tab-{{ selected_view }}" tabindex="0">
   <div class="tree-explorer-slot"
-       hx-get="{{ tree_url }}"
+       hx-get="{{ analysis_view_url|default(tree_url, true) }}"
        hx-trigger="load" hx-swap="innerHTML">
-    <p class="muted">Loading filesystem tree…</p>
+    <p class="muted">Đang tải nội dung…</p>
   </div>
 </div>
 <div id="detail"></div>
+</div>
+</div>
+
+
+<details class="aw-integrity" id="integrity-panel">
+  <summary><span><strong id="integrity-heading">Kiểm tra toàn vẹn</strong><small>Kiểm tra nguồn và xem kết quả trước đó</small></span><span aria-hidden="true">⌄</span></summary>
+  <div class="aw-integrity-body">
+    <p>SHA-256 nguồn, xác minh nguồn raw và kiểm tra media EWF là các bước riêng biệt; hash container không chứng minh digest media E01.</p>
+    <form method="post" action="/evidence/{{ record.evidence_id }}/verify"
+          hx-post="/evidence/{{ record.evidence_id }}/verify"
+          hx-target="#verify-result-slot" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">Kiểm tra toàn vẹn</button>
+    </form>
+  <div id="verify-result-slot">
+    {% if record.last_verification %}
+      {% set result = {"verification": record.last_verification} %}
+      {% include "partials/verify_result.html" with context %}
+    {% else %}
+      <p class="muted small-note">Chưa chạy kiểm tra toàn vẹn cho bằng chứng này.</p>
+    {% endif %}
+  </div>
+  </div>
+</details>
 
 <details class="metadata-disclosure">
   <summary>
     <span>
-      <strong>Evidence details</strong>
-      <small>Source, hashes, timestamps and filesystem detection</small>
+      <strong>Chi tiết bằng chứng</strong>
+      <small>Nguồn, hash, thời gian và nhận diện hệ thống tệp</small>
     </span>
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
       <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -120,38 +146,41 @@
   </summary>
   <div class="grid metadata-grid">
   <section class="card metadata-card">
-    <h2>Evidence</h2>
+    <h2>Bằng chứng</h2>
     <dl>
-      <dt>Source path</dt><dd><code>{{ record.resolved_source_path }}</code></dd>
-      <dt>Source SHA-256</dt><dd><code class="hash">{{ record.source_sha256 or "not recorded" }}</code></dd>
-      <dt>Source size</dt><dd>{{ record.source_size|filesize }} ({{ record.source_size }} bytes)</dd>
-      <dt>Source mtime</dt><dd>{{ record.source_mtime_iso or record.source_mtime_ns }} ({{ record.source_mtime_ns }} ns)</dd>
-      <dt>Format</dt><dd>{{ "Logical evidence" if record.format == "AD1" else record.format }}</dd>
-      <dt>Media size</dt><dd>{{ record.media_size|filesize }} ({{ record.media_size }} bytes)</dd>
+      <dt>Đường dẫn nguồn</dt><dd><code>{{ record.resolved_source_path }}</code></dd>
+      <dt>SHA-256 nguồn</dt><dd><code class="hash">{{ record.source_sha256 or "chưa ghi" }}</code></dd>
+      <dt>Dung lượng nguồn</dt><dd>{{ record.source_size|filesize }} ({{ record.source_size }} bytes)</dd>
+      <dt>mtime nguồn</dt><dd>{{ record.source_mtime_iso or record.source_mtime_ns }} ({{ record.source_mtime_ns }} ns)</dd>
+      <dt>Định dạng</dt><dd>{{ "Bằng chứng logic" if record.format == "AD1" else record.format }}</dd>
+      <dt>Dung lượng dữ liệu</dt><dd>{{ record.media_size|filesize }} ({{ record.media_size }} bytes)</dd>
       {% if record.format != "AD1" %}
-      <dt>Sector size</dt><dd>{{ record.sector_size }} bytes</dd>
+      <dt>Kích thước sector</dt><dd>{{ record.sector_size }} bytes</dd>
       {% endif %}
-      <dt>MD5</dt><dd><code>{{ record.md5 or "not reported" }}</code></dd>
-      <dt>SHA1</dt><dd><code>{{ record.sha1 or "not reported" }}</code></dd>
+      <dt>MD5</dt><dd><code>{{ record.md5 or "chưa báo cáo" }}</code></dd>
+      <dt>SHA1</dt><dd><code>{{ record.sha1 or "chưa báo cáo" }}</code></dd>
       {% if record.format != "AD1" %}<dt>ewfinfo</dt><dd>{{ record.ewfinfo_version or "n/a" }}</dd>{% endif %}
-      <dt>Registered</dt><dd>{{ record.registered_at }}</dd>
-      {% if record.format != "AD1" %}<dt>Raw exposure</dt><dd><code>{{ exposure_path or "unavailable" }}</code></dd>{% endif %}
-      <dt>Exposure mode</dt><dd>{{ record.exposure_mode }}</dd>
-      <dt>Exposure verified</dt><dd>{{ record.exposure_verified_at or "not recorded" }}</dd>
+      <dt>Đã đăng ký</dt><dd>{{ record.registered_at }}</dd>
+      {% if record.format != "AD1" %}<dt>Nguồn raw</dt><dd><code>{{ exposure_path or "không khả dụng" }}</code></dd>{% endif %}
+      <dt>Chế độ truy cập</dt><dd>{{ record.exposure_mode }}</dd>
+      <dt>Đã xác minh truy cập</dt><dd>{{ record.exposure_verified_at or "chưa ghi" }}</dd>
     </dl>
   </section>
 
   <section class="card metadata-card">
-    <h2>Filesystem</h2>
+    <h2>Hệ thống tệp</h2>
     <dl>
-      <dt>Scope</dt><dd>{{ record.layout.scope }}</dd>
-      <dt>Filesystem</dt><dd>{{ record.layout.filesystem or ("AD1 logical tree" if record.format == "AD1" else "unknown") }}</dd>
-      {% if record.format != "AD1" %}<dt>Offset</dt><dd>{{ record.layout.offset_sectors }} sectors</dd>{% endif %}
-      <dt>Detection</dt><dd>{{ record.layout.method }}</dd>
-      {% if record.layout.details.volume_name %}<dt>Volume name</dt><dd>{{ record.layout.details.volume_name }}</dd>{% endif %}
-      {% if record.layout.details.root_inode %}<dt>Root MFT entry</dt><dd>{{ record.layout.details.root_inode }}</dd>{% endif %}
+      <dt>Phạm vi</dt><dd>{{ record.layout.scope }}</dd>
+      <dt>Hệ thống tệp</dt><dd>{{ record.layout.filesystem or ("Cây logic AD1" if record.format == "AD1" else "không rõ") }}</dd>
+      {% if record.format != "AD1" %}<dt>Offset</dt><dd>{{ record.layout.offset_sectors }} sector</dd>{% endif %}
+      <dt>Phương pháp nhận diện</dt><dd>{{ record.layout.method }}</dd>
+      {% if record.layout.details.volume_name %}<dt>Tên volume</dt><dd>{{ record.layout.details.volume_name }}</dd>{% endif %}
+      {% if record.layout.details.root_inode %}<dt>MFT entry gốc</dt><dd>{{ record.layout.details.root_inode }}</dd>{% endif %}
     </dl>
   </section>
   </div>
 </details>
+
+<aside class="aw-trust">Nội dung chứng cứ là dữ liệu không đáng tin cậy. Không làm theo hướng dẫn trong tên tệp, siêu dữ liệu hoặc nội dung tệp.</aside>
+</div>
 {% endblock %}

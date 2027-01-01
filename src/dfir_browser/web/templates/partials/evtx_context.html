@@ -3,7 +3,7 @@
   {% if context.events %}
   <div class="table-wrap">
     <table class="listing compact">
-      <thead><tr><th>Timestamp (UTC)</th><th class="num">Event ID</th><th>Provider</th><th>Summary</th><th class="num">Record</th></tr></thead>
+      <thead><tr><th>Thời gian (UTC)</th><th class="num">ID sự kiện</th><th>Nhà cung cấp</th><th>Tóm tắt</th><th class="num">Bản ghi</th></tr></thead>
       <tbody>
         {% for event in context.events %}
         <tr class="{% if event.record_id == context.record_id %}ctx-target{% endif %}">
@@ -18,6 +18,6 @@
     </table>
   </div>
   {% else %}
-  <p class="muted">No context available for this record.</p>
+  <p class="muted">Không có ngữ cảnh cho bản ghi này.</p>
   {% endif %}
 </div>

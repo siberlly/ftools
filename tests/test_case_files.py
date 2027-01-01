@@ -52,7 +52,7 @@ def test_case_upload_and_download_web(tmp_path):
             assert f'data-picker-path="{Path.home()}"' in evidence_picker.text
             home = client.get("/")
             token = re.search(r'name="csrf_token" value="([^"]+)"', home.text).group(1)
-            response = client.post("/cases/files/upload", data={"csrf_token": token},
+            response = client.post("/cases/files/upload", data={"csrf_token": token, "case_id": "case01"},
                                    files={"upload": ("sample.any", b"arbitrary content")},
                                    follow_redirects=False)
             assert response.status_code == 303
@@ -69,13 +69,13 @@ def test_case_upload_and_download_web(tmp_path):
             assert services.cases.list_files("case01") == []
             pcap = (b"\xd4\xc3\xb2\xa1" + struct.pack("<HHiiII", 2, 4, 0, 0, 65535, 1)
                     + struct.pack("<IIII", 1, 0, 14, 14) + bytes(14))
-            added = client.post("/cases/files/upload", data={"csrf_token": token},
+            added = client.post("/cases/files/upload", data={"csrf_token": token, "case_id": "case01"},
                                 files={"upload": ("traffic.pcap", pcap)}, follow_redirects=False)
             assert added.status_code == 303
             capture = services.cases.list_files("case01")[0]
             page = client.get(f"/cases/case01/files/{capture['id']}/preview")
             assert page.status_code == 200
-            assert "Capture analysis" in page.text
+            assert "Phân tích gói tin" in page.text
             summary = client.get(f"/cases/case01/files/{capture['id']}/analysis/summary")
             assert summary.status_code == 200
             assert summary.json()["packets"] == 1

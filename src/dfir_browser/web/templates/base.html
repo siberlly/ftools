@@ -1,26 +1,34 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}DFIR Browser{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/redesign.css">
+  <link rel="stylesheet" href="/static/case-workspace.css?v=files-search-2">
+  <link rel="stylesheet" href="/static/analysis-workspace.css">
+  <link rel="stylesheet" href="/static/live-workspace.css">
+  <link rel="stylesheet" href="/static/log-reader.css">
+  <script src="/static/log-reader.js" defer></script>
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/tree.js" defer></script>
+  <script src="/static/tree-path.js" defer></script>
   <script src="/static/triage.js" defer></script>
   <script src="/static/forms.js" defer></script>
   <script src="/static/workspace-ui.js" defer></script>
   <script src="/static/registry.js" defer></script>
-  <script src="/static/evtx.js" defer></script>
+  <script src="/static/evtx.js?v=case-files-1" defer></script>
   <script src="/static/browser.js" defer></script>
   <script src="/static/preview.js" defer></script>
   <script src="/static/pcap-analysis.js" defer></script>
   <script src="/static/shellbags.js" defer></script>
   <script src="/static/picker.js" defer></script>
+  <script src="/static/case-workspace.js?v=files-search-2" defer></script>
+  <script src="/static/analysis-workspace.js" defer></script>
 </head>
-<body>
-  <a class="skip-link" href="#main-content">Skip to main content</a>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main-content">Chuyển tới nội dung chính</a>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/" aria-label="DFIR Browser home">
@@ -32,21 +40,28 @@
         </span>
         <span>DFIR Browser</span>
       </a>
-      <span class="tag">Read-only</span>
+      <span class="tag">Chỉ đọc</span>
+      {% set nav_case_id = active_case.case_id if active_case is defined and active_case else (record.case_id if record is defined and record else (case_id if case_id is defined else none)) %}
       <nav class="primary-nav" aria-label="Primary navigation">
         <a class="nav-link{% if request.url.path == '/' or request.url.path.startswith('/evidence') %} active{% endif %}"
-           href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Evidence</a>
+           href="/{% if nav_case_id %}?case_id={{ nav_case_id|urlencode }}{% endif %}"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Vụ việc</a>
+        <a class="nav-link{% if request.url.path.startswith('/investigation/live') %} active{% endif %}"
+           href="/investigation/live{% if nav_case_id %}?case_id={{ nav_case_id|urlencode }}{% endif %}"{% if request.url.path.startswith('/investigation/live') %} aria-current="page"{% endif %}>Live AI</a>
+        <a class="nav-link{% if request.url.path.startswith('/investigation') and not request.url.path.startswith('/investigation/live') %} active{% endif %}"
+           href="/investigation{% if nav_case_id %}?case_id={{ nav_case_id|urlencode }}{% endif %}"{% if request.url.path.startswith('/investigation') and not request.url.path.startswith('/investigation/live') %} aria-current="page"{% endif %}>Điều tra</a>
         <a class="nav-link{% if request.url.path.startswith('/settings') %} active{% endif %}"
-           href="/settings/integrations"{% if request.url.path.startswith('/settings') %} aria-current="page"{% endif %}>Integrations</a>
+           href="/settings/integrations"{% if request.url.path.startswith('/settings') %} aria-current="page"{% endif %}>Tích hợp</a>
       </nav>
     </div>
   </header>
+  {% if security_warning %}
+  <div class="alert warn security-warning" role="alert">{{ security_warning }}</div>
+  {% endif %}
   <main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
   <footer>
-    <strong>Safe handling reminder.</strong> Evidence is opened read-only. Treat
-    filenames, metadata and extracted files as untrusted data.
+    <strong>Nhắc nhở xử lý an toàn.</strong> Bằng chứng được mở ở chế độ chỉ đọc. Coi tên tệp, siêu dữ liệu và tệp trích xuất là dữ liệu không đáng tin cậy.
   </footer>
 </body>
 </html>

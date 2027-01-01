@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}Điều tra — DFIR Browser{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div>
+    <h1>Không gian điều tra</h1>
+    <p class="page-summary">Tổng quan vụ việc: bảng bằng chứng, mức sẵn sàng, job đang chạy, findings, timeline gần đây và thực thể liên quan.</p>
+  </div>
+  <form class="form" method="get" action="/investigation">
+    <label for="dash-case">Vụ việc</label>
+    <select id="dash-case" name="case_id">
+      {% for c in cases %}
+      <option value="{{ c.case_id }}"{% if c.case_id == case_id %} selected{% endif %}>{{ c.name }} ({{ c.case_id }})</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Xem</button>
+  </form>
+</header>
+
+{% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+
+{% if case_info %}
+<section class="card" aria-labelledby="case-overview-heading">
+  <div class="detail-head">
+    <div>
+      <h2 id="case-overview-heading">{{ case_info.case.name }} <code>{{ case_info.case.case_id }}</code></h2>
+      {% if case_info.case.description %}<p class="muted">{{ case_info.case.description }}</p>{% endif %}
+      <p class="small-note muted">
+        Trạng thái: <span class="badge">{{ case_info.case.status }}</span>
+        · Bằng chứng: {{ case_info.inventory_counts.total }}
+        · Ảnh đĩa: {{ case_info.inventory_counts.disk_images }}
+        · Dump bộ nhớ: {{ case_info.inventory_counts.memory_dumps }}
+        · PCAP: {{ case_info.inventory_counts.pcap }}
+        · Tệp đính kèm: {{ case_info.inventory_counts.case_attachments }}
+      </p>
+    </div>
+    <nav class="entry-actions" aria-label="Công cụ điều tra">
+      <a class="tree-btn" href="/investigation/entity?case_id={{ case_id|urlencode }}">Entity Explorer</a>
+      <a class="tree-btn" href="/investigation/search?case_id={{ case_id|urlencode }}">Global Search</a>
+      <a class="tree-btn" href="/investigation/findings?case_id={{ case_id|urlencode }}">Findings</a>
+    </nav>
+  </div>
+</section>
+{% endif %}
+
+{% if readiness %}
+<section class="card" aria-labelledby="readiness-heading">
+  <div class="section-heading">
+    <div>
+      <h2 id="readiness-heading">Mức sẵn sàng phân tích</h2>
+      <p class="muted small-note">Tổng thể: <strong>{{ readiness.overall_status }}</strong> · {{ readiness['items']|length }} mục bằng chứng</p>
+    </div>
+  </div>
+  {% if readiness.warnings %}
+  {% for warning in readiness.warnings %}<div class="alert warn" role="status">{{ warning }}</div>{% endfor %}
+  {% endif %}
+  {% if readiness['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Bằng chứng</th><th>Loại</th><th>Trạng thái</th><th>Subsystem sẵn sàng</th><th>Vấn đề</th><th>Bước tiếp theo</th></tr></thead>
+      <tbody>
+      {% for item in readiness['items'] %}
+        <tr>
+          <td class="name">{% if item.evidence_id %}<a class="evidence-link" href="/evidence/{{ item.evidence_id }}">{{ item.filename or item.evidence_id }}</a>{% else %}{{ item.filename or item.id }}{% endif %}</td>
+          <td>{{ item.evidence_type }}</td>
+          <td><span class="badge">{{ item.status }}</span></td>
+          <td>{{ item.ready_subsystems|join(', ') if item.ready_subsystems else '—' }}</td>
+          <td>{{ item.blocking_issues|join('; ') if item.blocking_issues else '—' }}</td>
+          <td>{{ item.next_actions|join(', ') if item.next_actions else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">Chưa có bằng chứng trong vụ việc này.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="evidence-inventory-heading">
+  <h2 id="evidence-inventory-heading">Bảng bằng chứng</h2>
+  {% if evidence_items %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Tệp</th><th>Loại</th><th>Kích thước</th><th>SHA-256</th><th>Trạng thái</th><th>Subsystem đã index</th></tr></thead>
+      <tbody>
+      {% for item in evidence_items %}
+        <tr>
+          <td class="name">
+            {% if item.source_type == 'registered_evidence' %}
+            <a class="evidence-link" href="/evidence/{{ item.evidence_id }}">{{ item.filename }}</a>
+            {% else %}
+            <a class="evidence-link" href="/cases/{{ item.case_id }}/files/{{ item.item_id }}/preview">{{ item.filename }}</a>
+            {% endif %}
+            <div class="small-note muted"><code>{{ item.id }}</code></div>
+          </td>
+          <td>{{ item.evidence_type }}</td>
+          <td>{{ item.size|filesize }}</td>
+          <td><code class="small-note">{{ (item.sha256 or '')[:16] }}{% if item.sha256 %}…{% endif %}</code></td>
+          <td><span class="badge">{{ item.status }}</span></td>
+          <td class="small-note">{{ item.artifact_summary.indexed|join(', ') if item.artifact_summary and item.artifact_summary.indexed else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">Chưa có bằng chứng nào được đăng ký.</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="jobs-heading">
+  <h2 id="jobs-heading">Job phân tích</h2>
+  {% if jobs and jobs['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Job</th><th>Subsystem</th><th>Thao tác</th><th>Trạng thái</th><th>Tiến độ</th><th>Bắt đầu</th><th>Hoàn tất</th></tr></thead>
+      <tbody>
+      {% for job in jobs['items'] %}
+        <tr>
+          <td><code class="small-note">{{ job.job_id }}</code></td>
+          <td>{{ job.subsystem }}</td>
+          <td>{{ job.operation }}</td>
+          <td><span class="badge">{{ job.status }}</span></td>
+          <td>{% if job.progress is not none %}{{ job.progress }}%{% else %}—{% endif %}</td>
+          <td class="small-note">{{ job.started_at or '—' }}</td>
+          <td class="small-note">{{ job.completed_at or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">Không có job nào trong vụ việc.</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="findings-heading">
+  <div class="detail-head">
+    <h2 id="findings-heading">Findings gần đây</h2>
+    <a class="tree-btn" href="/investigation/findings?case_id={{ case_id|urlencode }}">Xem tất cả</a>
+  </div>
+  {% if findings and findings['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Mức độ</th><th>Nhóm</th><th>Tin cậy</th><th>Mô tả</th><th>Bằng chứng</th><th>Thời gian</th></tr></thead>
+      <tbody>
+      {% for f in findings['items'] %}
+        <tr>
+          <td><span class="badge kind">{{ f.severity }}</span></td>
+          <td>{{ f.category }}</td>
+          <td>{{ f.confidence }}</td>
+          <td><strong>{{ f.title }}</strong><div class="small-note muted">{{ (f.description or '')[:180] }}</div>
+            {% if f.limitations %}<details><summary>Giới hạn</summary><p class="small-note muted">{{ f.limitations }}</p></details>{% endif %}</td>
+          <td class="small-note">{{ f.evidence_id or '—' }}</td>
+          <td class="small-note">{{ f.timestamp or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">Chưa có finding nào. Findings là manh mối heuristic, không phải kết luận malware.</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="timeline-heading">
+  <div class="detail-head">
+    <h2 id="timeline-heading">Timeline gần đây</h2>
+    <a class="tree-btn" href="/investigation/search?case_id={{ case_id|urlencode }}">Tìm kiếm toàn cục</a>
+  </div>
+  {% if timeline and timeline['items'] %}
+  <div class="table-wrap">
+    <table class="listing compact">
+      <thead><tr><th>Thời gian (UTC)</th><th>Nguồn</th><th>Sự kiện</th><th>Tiêu đề</th><th></th></tr></thead>
+      <tbody>
+      {% for event in timeline['items'] %}
+        <tr>
+          <td class="small-note">{{ event.occurred_at_utc }}</td>
+          <td>{{ event.source }}<div class="small-note muted">{{ event.artifact_type }}</div></td>
+          <td>{{ event.kind }}<div class="small-note muted">{{ event.timestamp_basis }}</div></td>
+          <td>{{ event.title or '—' }}<div class="small-note muted">{{ (event.summary or '')[:160] }}</div></td>
+          <td>{% if event.target_url and event.target_url.startswith('/') %}<a class="tree-btn" href="{{ event.target_url }}">Mở</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted small-note">Chưa có sự kiện timeline (có thể chưa index hoặc chưa có timestamp).</p>{% endif %}
+</section>
+
+<section class="card" aria-labelledby="entities-heading">
+  <h2 id="entities-heading">Thực thể liên quan</h2>
+  {% set labels = {'user': 'Người dùng', 'domain': 'Domain', 'ip': 'IP', 'process': 'Tiến trình'} %}
+  <div class="case-grid">
+    {% for kind, entries in related_entities.items() %}
+    <div>
+      <h3>{{ labels.get(kind, kind) }}</h3>
+      {% if entries %}
+      <ul>
+        {% for value, count in entries %}
+        <li><a href="/investigation/entity?case_id={{ case_id|urlencode }}&entity_type={{ kind|urlencode }}&value={{ value|urlencode }}">{{ value }}</a> <span class="muted small-note">({{ count }})</span></li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted small-note">—</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -6,11 +6,11 @@
     </div>
     <div class="dir-panel-badges">
       {% if entry.deleted %}
-        <span class="badge deleted">deleted</span>
+        <span class="badge deleted">đã xóa</span>
       {% elif entry.allocated %}
-        <span class="badge ok">allocated</span>
+        <span class="badge ok">đã cấp phát</span>
       {% else %}
-        <span class="badge unalloc">unallocated</span>
+        <span class="badge unalloc">chưa cấp phát</span>
       {% endif %}
       <span class="badge kind">file</span>
       {% if entry.fls_type and entry.fls_type.startswith('l') %}
@@ -19,21 +19,32 @@
     </div>
   </header>
 
+  {% set filename = entry.basename.lower() %}
+  {% set readable_log = filename.endswith(('.log', '.txt', '.csv', '.json', '.jsonl', '.ndjson', '.out')) or '.log.' in filename or filename in ('syslog', 'messages', 'secure', 'auth', 'kern', 'debug', 'dmesg') %}
+  {% if readable_log and (entry.inode is not none or entry.backend_type == 'ad1') and not (entry.fls_type and entry.fls_type.startswith('l')) %}
+  <div class="entry-actions">
+    <a class="tree-btn" data-tree-read-log
+       href="/evidence/{{ record.evidence_id }}/entries/{{ entry.entry_id }}/log"
+       target="_blank" rel="noopener">Đọc log ↗</a>
+    <span class="muted small-note">Tìm kiếm, đến số dòng và xem toàn màn hình.</span>
+  </div>
+  {% endif %}
+
   <dl class="file-facts">
-    <dt>Evidence path</dt><dd><code>{{ entry.full_path }}</code></dd>
+    <dt>Đường dẫn bằng chứng</dt><dd><code>{{ entry.full_path }}</code></dd>
     <dt>MFT / inode</dt>
     <dd>{{ entry.inode if entry.inode is not none else "N/A" }}{% if entry.sequence is not none %} (sequence {{ entry.sequence }}){% endif %}</dd>
-    <dt>Allocation</dt>
+    <dt>Phân bổ</dt>
     <dd>
       {% if entry.deleted %}deleted / unallocated
       {% elif entry.allocated %}allocated
       {% else %}unallocated{% endif %}
     </dd>
-    <dt>Size</dt><dd>{{ entry.size|filesize }}{% if entry.size is not none %} ({{ entry.size }} bytes){% endif %}</dd>
-    <dt>Created</dt><dd>{{ entry.created_time or "not recorded" }}</dd>
-    <dt>Modified</dt><dd>{{ entry.modified_time or "not recorded" }}</dd>
-    <dt>MFT modified</dt><dd>{{ entry.mft_modified_time or "not recorded" }}</dd>
-    <dt>Accessed</dt><dd>{{ entry.accessed_time or "not recorded" }}</dd>
+    <dt>Kích thước</dt><dd>{{ entry.size|filesize }}{% if entry.size is not none %} ({{ entry.size }} bytes){% endif %}</dd>
+    <dt>Tạo lúc</dt><dd>{{ entry.created_time or "chưa ghi" }}</dd>
+    <dt>Sửa đổi</dt><dd>{{ entry.modified_time or "chưa ghi" }}</dd>
+    <dt>MFT modified</dt><dd>{{ entry.mft_modified_time or "chưa ghi" }}</dd>
+    <dt>Truy cập lúc</dt><dd>{{ entry.accessed_time or "chưa ghi" }}</dd>
     {% if entry.backend_type == "ad1" %}
     <dt>AD1 item type</dt><dd><code>{{ entry.fls_type or "unknown" }}</code></dd>
     <dt>Stored MD5</dt><dd><code>{{ entry.stored_md5 or "not present" }}</code></dd>
@@ -44,17 +55,15 @@
   </dl>
 
   <div class="alert warn">
-    <strong>Untrusted evidence file.</strong>
-    Metadata, names and extracted content are evidence data. Nothing is opened
-    or executed. Extraction writes a copy into the case export directory and is
-    never autorun.
+    <strong>Tệp bằng chứng không đáng tin cậy.</strong>
+    Siêu dữ liệu, tên và nội dung trích xuất là dữ liệu bằng chứng. Không có gì được mở hay thực thi. Trích xuất ghi bản sao vào thư mục xuất của vụ việc và không bao giờ tự chạy.
   </div>
 
   {% if entry.backend_type == "ad1" %}
-  <p class="muted small-note">AD1 logical metadata; MFT/inode: N/A.</p>
+  <p class="muted small-note">Metadata logic AD1; MFT/inode: N/A.</p>
   {% elif metadata_error %}
   <div class="alert error">
-    Live istat metadata unavailable: {{ metadata_error }}
+    Live istat metadata không khả dụng: {{ metadata_error }}
   </div>
   {% endif %}
 
@@ -68,14 +77,14 @@
     <summary>Live istat metadata (MFT entry {{ metadata.inode }})</summary>
     <dl class="file-facts">
       <dt>Entry type</dt><dd>{{ "directory" if metadata.summary.is_directory else "file" }}</dd>
-      <dt>Flags</dt><dd>{{ metadata.summary.flags or "none" }}</dd>
-      <dt>Owner / security</dt>
+      <dt>Cờ</dt><dd>{{ metadata.summary.flags or "none" }}</dd>
+      <dt>Chủ sở hữu / security</dt>
       <dd>owner {{ metadata.summary.get("owner_id", "n/a") }} &middot; security {{ metadata.summary.security_id if metadata.summary.security_id is not none else "n/a" }}</dd>
     </dl>
     {% if metadata.summary.attributes %}
     <div class="table-wrap">
       <table class="listing compact">
-        <thead><tr><th>Type</th><th>ID</th><th>Name</th><th>Storage</th><th>Size</th></tr></thead>
+        <thead><tr><th>Loại</th><th>ID</th><th>Tên</th><th>Lưu trữ</th><th>Kích thước</th></tr></thead>
         <tbody>
           {% for attr in metadata.summary.attributes %}
           <tr>
@@ -96,16 +105,16 @@
   {% if entry.deleted %}
   <div class="alert warn">
     This entry is deleted/unallocated. Live istat/icat access may fail or return
-    partial data; extraction reports its own status and warnings.
+    partial data; extraction reports its own trạng thái và warnings.
   </div>
   {% endif %}
 
   <section class="card related-artifacts">
-    <h3>Related artifacts</h3>
-    <p class="muted">Associations are based on indexed data from this evidence only. Filename-only matches are weak leads, not identity claims.</p>
-    {% if related['items'] %}<ul>{% for item in related['items'] %}<li><strong>{{ item.relationship_type|replace('_',' ') }}</strong> — Matched because {{ item.confidence_basis }}: <code>{{ item.match_value }}</code>; source {{ item.source_type }}{% if item.timestamp_utc %}; {{ item.timestamp_utc }} UTC{% endif %}. <a href="{{ item.target_url }}">Open source</a></li>{% endfor %}</ul>
-    {% else %}<p>No indexed related artifacts found.</p>{% endif %}
-    <small>Source states: {% for source, state in related.sources.items() %}{{ source }}: {{ state }}{% if state == 'not_indexed' %} (<a href="/evidence/{{ record.evidence_id }}/{{ {'amcache':'registry','evtx':'event-logs','browser':'browser'}.get(source, 'search') }}">Open source view to index</a>){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</small>
+    <h3>Artifact liên quan</h3>
+    <p class="muted">Liên kết dựa trên dữ liệu đã index từ bằng chứng này. Kết quả chỉ khớp tên tệp là manh mối yếu, không phải khẳng định danh tính.</p>
+    {% if related['items'] %}<ul>{% for item in related['items'] %}<li><strong>{{ item.relationship_type|replace('_',' ') }}</strong> — Khớped because {{ item.confidence_basis }}: <code>{{ item.match_value }}</code>; source {{ item.source_type }}{% if item.timestamp_utc %}; {{ item.timestamp_utc }} UTC{% endif %}. <a href="{{ item.target_url }}">Mở nguồn</a></li>{% endfor %}</ul>
+    {% else %}<p>Không tìm thấy artifact liên quan đã index.</p>{% endif %}
+    <small>Trạng thái source: {% for source, state in related.sources.items() %}{{ source }}: {{ state }}{% if state == 'not_indexed' %} (<a href="/evidence/{{ record.evidence_id }}/{{ {'amcache':'registry','evtx':'event-logs','browser':'browser'}.get(source, 'search') }}">Mở chế độ xem nguồn để index</a>){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</small>
   </section>
 
   {% if entry.inode is not none or entry.backend_type == "ad1" %}
@@ -113,19 +122,19 @@
         action="/evidence/{{ entry.evidence_id }}/entry/{{ entry.entry_id }}/extract"
         data-tree-extract-form>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="case_id_entry_{{ entry.entry_id }}">Case ID</label>
+    <label for="case_id_entry_{{ entry.entry_id }}">ID vụ việc</label>
     <input id="case_id_entry_{{ entry.entry_id }}" name="case_id" type="text"
            value="case01" required
            pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
            title="1-64 characters: A-Z, a-z, 0-9, underscore, hyphen">
-    <button type="submit">Extract file</button>
+    <button type="submit">Trích xuất tệp</button>
     <a class="btn btn-secondary"
        href="/evidence/{{ entry.evidence_id }}/entries/{{ entry.entry_id }}/download"
-       title="Extract a read-only copy and download it through this browser">Extract &amp; download</a>
+       title="Extract a read-only copy và download it through this browser">Extract &amp; download</a>
   </form>
   <div class="tree-extract-result" data-tree-extract-result></div>
   {% else %}
-  <p class="muted">This entry has no MFT/inode and cannot be extracted.</p>
+  <p class="muted">Mục này không có MFT/inode và không thể trích xuất.</p>
   {% endif %}
 </div>
 
@@ -135,7 +144,7 @@
          data-preview-default-limit="{{ preview_default_limit }}">
   {% set rl = registry_link %}
   <div class="detail-head">
-    <h3>Preview content</h3>
+    <h3>Xem trước nội dung</h3>
     {% if rl %}<span class="badge kind">Windows Registry Hive</span>{% endif %}
     <button type="button" class="link" data-preview-toggle
             aria-expanded="true" aria-controls="preview-body-{{ entry.entry_id }}">
@@ -146,21 +155,21 @@
   <div class="preview-body" id="preview-body-{{ entry.entry_id }}"
        data-preview-body>
     {% if entry.inode is none and entry.backend_type != "ad1" %}
-    <p class="muted">This entry has no MFT/inode and cannot be previewed.</p>
+    <p class="muted">Mục này không có MFT/inode và không thể xem trước.</p>
     {% else %}
     {% if rl %}
     <dl class="file-facts preview-facts">
-      <dt>Type</dt>
+      <dt>Loại</dt>
       <dd>Windows Registry Hive &middot; <code>{{ rl.hive_type }}</code>
         {% if rl.sensitive %}<span class="badge unalloc">sensitive (metadata only)</span>{% endif %}
       </dd>
-      <dt>Evidence path</dt><dd><code>{{ entry.full_path }}</code></dd>
+      <dt>Đường dẫn bằng chứng</dt><dd><code>{{ entry.full_path }}</code></dd>
       <dt>Entry / MFT</dt><dd>{{ entry.entry_id }} / {{ entry.inode }}</dd>
-      <dt>Size</dt>
+      <dt>Kích thước</dt>
       <dd>{{ entry.size|filesize }}{% if entry.size is not none %} ({{ entry.size }} bytes){% endif %}</dd>
-      <dt>Allocation</dt>
+      <dt>Phân bổ</dt>
       <dd>{% if entry.deleted %}deleted / unallocated{% elif entry.allocated %}allocated{% else %}unallocated{% endif %}</dd>
-      <dt>Parse state</dt>
+      <dt>Trạng thái phân tích</dt>
       <dd>
         {% if rl.state in ('ready','partial') %}
         <span class="badge ok">{{ rl.state }}</span>
@@ -168,13 +177,13 @@
         {% elif rl.state %}
         <span class="badge {% if rl.state in ('failed','interrupted') %}deleted{% else %}kind{% endif %}">{{ rl.state }}</span>
         {% else %}
-        <span class="badge unalloc">not indexed</span>
+        <span class="badge unalloc">chưa index</span>
         {% endif %}
       </dd>
     </dl>
     <div class="entry-actions">
       <button type="button" class="tree-btn" data-preview-load data-preview-mode="auto">
-        Preview content
+        Xem trước nội dung
       </button>
       <button type="button" class="tree-btn" data-preview-load
               data-preview-mode="hex" data-preview-limit="65536">
@@ -184,7 +193,7 @@
       <button type="button" class="tree-btn"
               data-open-registry-hive="{{ rl.hive_id }}"
               data-registry-evidence="{{ record.evidence_id }}">
-        Open in Registry Explorer
+        Mở trong Registry Explorer
       </button>
       {% else %}
       <form hx-post="/evidence/{{ record.evidence_id }}/registry/{{ entry.entry_id }}/index"
@@ -192,34 +201,34 @@
             hx-confirm="Parse this registry hive now? The working copy is extracted read-only.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="rebuild" value="0">
-        <button type="submit" class="tree-btn">Parse hive</button>
+        <button type="submit" class="tree-btn">Phân tích hive</button>
       </form>
       <button type="button" class="tree-btn"
               data-open-registry-tab="{{ record.evidence_id }}"
               data-registry-entry="{{ entry.entry_id }}">
-        Open in Registry Explorer
+        Mở trong Registry Explorer
       </button>
       {% endif %}
     </div>
     <div id="preview-registry-status" class="registry-status-slot"></div>
     <p class="muted small-note">
       A hive is not parsed just by selecting it. Parsing only starts from the
-      explicit action above and uses the existing read-only Registry workflow.
+      explicit action above và uses the existing read-only Registry workflow.
     </p>
     {% else %}
     <div class="entry-actions">
       {% if entry.basename.lower().endswith(('.pcap', '.pcapng')) %}
-      <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/entries/{{ entry.entry_id }}/pcap/analyze">Analyze capture</a>
+      <a class="tree-btn" href="/evidence/{{ record.evidence_id }}/entries/{{ entry.entry_id }}/pcap/analyze">Phân tích capture</a>
       {% else %}
       <button type="button" class="tree-btn" data-preview-load data-preview-mode="auto">
-        Preview content
+        Xem trước nội dung
       </button>
       {% endif %}
     </div>
     {% endif %}
     <div id="preview-panel-{{ entry.entry_id }}" class="preview-panel-slot"
          aria-live="polite" data-preview-slot>
-      <p class="muted small-note">Preview not loaded.</p>
+      <p class="muted small-note">Xem trước chưa được tải.</p>
     </div>
     {% endif %}
   </div>

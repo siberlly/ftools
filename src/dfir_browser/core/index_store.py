@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS evidence_indexes (
   entries_seen INTEGER NOT NULL DEFAULT 0,
   entries_indexed INTEGER NOT NULL DEFAULT 0,
   parse_errors INTEGER NOT NULL DEFAULT 0,
+  unresolved INTEGER NOT NULL DEFAULT 0,
   deleted_files INTEGER NOT NULL DEFAULT 0,
   deleted_directories INTEGER NOT NULL DEFAULT 0,
   allocated_files INTEGER NOT NULL DEFAULT 0,
@@ -79,6 +80,29 @@ CREATE TABLE IF NOT EXISTS filesystem_parse_errors (
   created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS filesystem_unresolved_lines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  evidence_id TEXT NOT NULL,
+  scan_id TEXT NOT NULL,
+  line_no INTEGER,
+  raw_line TEXT,
+  raw_path TEXT,
+  reason TEXT,
+  inode INTEGER,
+  sequence INTEGER,
+  attribute_id INTEGER,
+  fls_type TEXT,
+  allocated INTEGER NOT NULL DEFAULT 0,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  size INTEGER,
+  created_time TEXT,
+  modified_time TEXT,
+  accessed_time TEXT,
+  mft_modified_time TEXT,
+  reallocated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT
+);
+
 """
 
 SCHEMA_INDEXES_SQL = """
@@ -98,6 +122,8 @@ CREATE INDEX IF NOT EXISTS idx_entries_evidence_extension
   ON filesystem_entries(evidence_id, scan_id, extension);
 CREATE INDEX IF NOT EXISTS idx_parse_errors_scan
   ON filesystem_parse_errors(evidence_id, scan_id);
+CREATE INDEX IF NOT EXISTS idx_unresolved_scan
+  ON filesystem_unresolved_lines(evidence_id, scan_id);
 """
 
 # Tree navigation indexes are created after a scan has been linked, not during
@@ -135,6 +161,9 @@ ADDED_COLUMNS = {
         ("stored_md5", "TEXT"),
         ("stored_sha1", "TEXT"),
     ),
+    "evidence_indexes": (
+        ("unresolved", "INTEGER NOT NULL DEFAULT 0"),
+    ),
 }
 
 ENTRY_COLUMNS = (
@@ -159,6 +188,32 @@ INSERT INTO filesystem_parse_errors (
   evidence_id, scan_id, line_no, raw_line, error, created_at
 ) VALUES (?, ?, ?, ?, ?, ?)
 """
+
+INSERT_UNRESOLVED_SQL = """
+INSERT INTO filesystem_unresolved_lines (
+  evidence_id, scan_id, line_no, raw_line, raw_path, reason, inode, sequence,
+  attribute_id, fls_type, allocated, deleted, size, created_time,
+  modified_time, accessed_time, mft_modified_time, reallocated, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+FTS_SQL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS filesystem_entries_fts USING fts5(
+  full_path, content='filesystem_entries', content_rowid='id',
+  tokenize='trigram'
+);
+CREATE TABLE IF NOT EXISTS filesystem_fts_scans (
+  evidence_id TEXT NOT NULL,
+  scan_id TEXT NOT NULL,
+  built_at TEXT,
+  PRIMARY KEY(evidence_id, scan_id)
+);
+"""
+
+
+def _fts_quote(value: str) -> str:
+    return '"' + str(value).replace('"', '""') + '"'
+
 
 SORT_SQL = {
     "path": "full_path COLLATE NOCASE",
@@ -203,6 +258,7 @@ class IndexStore:
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
+        self.fts_enabled = False
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -240,6 +296,7 @@ class IndexStore:
                 if version < INDEX_SCHEMA_VERSION:
                     self._backfill_tree_columns(connection)
                 connection.executescript(SCHEMA_INDEXES_SQL)
+                self._ensure_fts(connection)
                 connection.execute(
                     f"PRAGMA user_version = {INDEX_SCHEMA_VERSION}"
                 )
@@ -263,6 +320,108 @@ class IndexStore:
                     connection.execute(
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
+
+    def _ensure_fts(self, connection: sqlite3.Connection) -> None:
+        """Create the compact external-content trigram FTS index.
+
+        FTS is an auxiliary derived index; the schema user_version is unchanged
+        so an existing filesystem generation remains usable.  If the runtime
+        lacks FTS5 trigram support, search falls back to LIKE transparently.
+        FTS is populated in bulk at ``finish_scan`` (never per row) and tracked
+        per evidence/scan generation in ``filesystem_fts_scans``.
+        """
+        existing_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='filesystem_entries_fts'"
+        ).fetchone()
+        replace = False
+        if existing_sql is not None and "content='filesystem_entries'" not in str(
+            existing_sql[0] or ""
+        ).replace(" ", ""):
+            replace = True
+        for trigger in (
+            "filesystem_entries_fts_ai",
+            "filesystem_entries_fts_ad",
+            "filesystem_entries_fts_au",
+        ):
+            connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        state_existed = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='filesystem_fts_scans'"
+        ).fetchone() is not None
+        if replace:
+            connection.execute("DROP TABLE IF EXISTS filesystem_entries_fts")
+            existing_sql = None
+        existed = existing_sql is not None
+        try:
+            connection.executescript(FTS_SQL)
+        except sqlite3.Error:
+            self.fts_enabled = False
+            return
+        self.fts_enabled = True
+        if not existed:
+            connection.execute(
+                "INSERT INTO filesystem_entries_fts(rowid, full_path) "
+                "SELECT id, full_path FROM filesystem_entries"
+            )
+        if not existed or not state_existed:
+            connection.execute(
+                "INSERT OR REPLACE INTO filesystem_fts_scans"
+                "(evidence_id, scan_id, built_at) "
+                "SELECT DISTINCT evidence_id, scan_id, ? FROM filesystem_entries",
+                (utc_now_iso(),),
+            )
+
+    def _fts_ready(self, connection: sqlite3.Connection) -> bool:
+        row = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='filesystem_entries_fts'"
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def _contains_clause(
+        connection: sqlite3.Connection,
+        evidence_id: str,
+        scan_id: str,
+        query: str,
+    ) -> tuple[str, list[Any]]:
+        """Return a contains-search predicate preserving LIKE semantics.
+
+        FTS5 trigram narrows candidates for queries >= 3 characters; the
+        original LIKE predicate is still applied so case-sensitivity, Unicode
+        and literal ``%``/``_`` behaviour are identical to the legacy path.
+        """
+        pattern = "%" + escape_like(query) + "%"
+        like_sql = (
+            "(full_path LIKE ? ESCAPE '\\' OR basename LIKE ? ESCAPE '\\')"
+        )
+        fts_ready = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='filesystem_entries_fts'"
+        ).fetchone() is not None
+        if fts_ready:
+            state_ok = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='filesystem_fts_scans'"
+            ).fetchone() is not None
+            if state_ok:
+                fts_ready = connection.execute(
+                    "SELECT 1 FROM filesystem_fts_scans "
+                    "WHERE evidence_id = ? AND scan_id = ?",
+                    (evidence_id, scan_id),
+                ).fetchone() is not None
+        if fts_ready and len(str(query)) >= 3 and "\x00" not in str(query):
+            fts_sql = (
+                "id IN (SELECT rowid FROM filesystem_entries_fts "
+                "WHERE filesystem_entries_fts MATCH ?) AND " + like_sql
+            )
+            return fts_sql, [
+                _fts_quote(query),
+                pattern,
+                pattern,
+            ]
+        return like_sql, [pattern, pattern]
 
     def _backfill_tree_columns(self, connection: sqlite3.Connection) -> None:
         """Derive parent_id/has_children for an index built by schema v1.
@@ -342,11 +501,11 @@ class IndexStore:
                   offset_sectors, fls_version, index_schema_version,
                   scanner_version, status, stale, scan_id, started_at,
                   completed_at, entries_seen, entries_indexed, parse_errors,
-                  deleted_files, deleted_directories, allocated_files,
-                  allocated_directories, current_path, error_code,
-                  error_message, updated_at
+                  unresolved, deleted_files, deleted_directories,
+                  allocated_files, allocated_directories, current_path,
+                  error_code, error_message, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?, ?, NULL,
-                          0, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL, ?)
+                          0, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL, ?)
                 ON CONFLICT(evidence_id) DO UPDATE SET
                   source_sha256 = excluded.source_sha256,
                   raw_exposure_path = excluded.raw_exposure_path,
@@ -363,6 +522,7 @@ class IndexStore:
                   entries_seen = 0,
                   entries_indexed = 0,
                   parse_errors = 0,
+                  unresolved = 0,
                   deleted_files = 0,
                   deleted_directories = 0,
                   allocated_files = 0,
@@ -398,6 +558,7 @@ class IndexStore:
         entries_seen: int,
         entries_indexed: int,
         parse_errors: int,
+        unresolved: int = 0,
         deleted_files: int,
         deleted_directories: int,
         allocated_files: int,
@@ -411,6 +572,7 @@ class IndexStore:
                   entries_seen = ?,
                   entries_indexed = ?,
                   parse_errors = ?,
+                  unresolved = ?,
                   deleted_files = ?,
                   deleted_directories = ?,
                   allocated_files = ?,
@@ -423,6 +585,7 @@ class IndexStore:
                     entries_seen,
                     entries_indexed,
                     parse_errors,
+                    unresolved,
                     deleted_files,
                     deleted_directories,
                     allocated_files,
@@ -443,6 +606,7 @@ class IndexStore:
         entries_seen: int,
         entries_indexed: int,
         parse_errors: int,
+        unresolved: int = 0,
         deleted_files: int,
         deleted_directories: int,
         allocated_files: int,
@@ -461,6 +625,7 @@ class IndexStore:
                   entries_seen = ?,
                   entries_indexed = ?,
                   parse_errors = ?,
+                  unresolved = ?,
                   deleted_files = ?,
                   deleted_directories = ?,
                   allocated_files = ?,
@@ -477,6 +642,7 @@ class IndexStore:
                     entries_seen,
                     entries_indexed,
                     parse_errors,
+                    unresolved,
                     deleted_files,
                     deleted_directories,
                     allocated_files,
@@ -490,6 +656,7 @@ class IndexStore:
                 ),
             )
             if status in {"ready", "incomplete"}:
+                self._finish_fts_generation(connection, evidence_id, scan_id)
                 # The completed scan is the only active generation. Rows from
                 # prior or interrupted scans are removed in the same
                 # transaction, so readers can never mix generations.
@@ -503,11 +670,75 @@ class IndexStore:
                     "WHERE evidence_id = ? AND scan_id <> ?",
                     (evidence_id, scan_id),
                 )
+                connection.execute(
+                    "DELETE FROM filesystem_unresolved_lines "
+                    "WHERE evidence_id = ? AND scan_id <> ?",
+                    (evidence_id, scan_id),
+                )
         try:
             with self._connect() as connection:
                 connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except sqlite3.Error:
             pass
+
+    def _finish_fts_generation(
+        self, connection: sqlite3.Connection, evidence_id: str, scan_id: str
+    ) -> None:
+        """Remove stale-generation FTS rows and build FTS for the active scan."""
+        try:
+            if not self._fts_ready(connection):
+                return
+            state_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='filesystem_fts_scans'"
+            ).fetchone() is not None
+            if not state_table:
+                connection.executescript(FTS_SQL)
+            old_scans = connection.execute(
+                "SELECT scan_id FROM filesystem_fts_scans "
+                "WHERE evidence_id = ? AND scan_id <> ?",
+                (evidence_id, scan_id),
+            ).fetchall()
+            for row in old_scans:
+                old_scan = str(row[0])
+                has_rows = connection.execute(
+                    "SELECT 1 FROM filesystem_entries "
+                    "WHERE evidence_id = ? AND scan_id = ? LIMIT 1",
+                    (evidence_id, old_scan),
+                ).fetchone() is not None
+                if has_rows:
+                    connection.execute(
+                        "INSERT INTO filesystem_entries_fts"
+                        "(filesystem_entries_fts, rowid, full_path) "
+                        "SELECT 'delete', id, full_path FROM filesystem_entries "
+                        "WHERE evidence_id = ? AND scan_id = ?",
+                        (evidence_id, old_scan),
+                    )
+                connection.execute(
+                    "DELETE FROM filesystem_fts_scans "
+                    "WHERE evidence_id = ? AND scan_id = ?",
+                    (evidence_id, old_scan),
+                )
+            already = connection.execute(
+                "SELECT 1 FROM filesystem_fts_scans "
+                "WHERE evidence_id = ? AND scan_id = ?",
+                (evidence_id, scan_id),
+            ).fetchone() is not None
+            if not already:
+                connection.execute(
+                    "INSERT INTO filesystem_entries_fts(rowid, full_path) "
+                    "SELECT id, full_path FROM filesystem_entries "
+                    "WHERE evidence_id = ? AND scan_id = ?",
+                    (evidence_id, scan_id),
+                )
+                connection.execute(
+                    "INSERT OR REPLACE INTO filesystem_fts_scans"
+                    "(evidence_id, scan_id, built_at) VALUES (?, ?, ?)",
+                    (evidence_id, scan_id, utc_now_iso()),
+                )
+        except sqlite3.Error:
+            # FTS is auxiliary; never fail the completed scan because of it.
+            self.fts_enabled = False
 
     def mark_interrupted(
         self, evidence_id: str, scan_id: str | None, message: str
@@ -644,10 +875,48 @@ class IndexStore:
             ).fetchall()
             return [dict(row) for row in rows]
 
+    def insert_unresolved(self, rows: Iterable[Sequence[Any]]) -> None:
+        rows = list(rows)
+        if not rows:
+            return
+        try:
+            with self._connect() as connection:
+                connection.executemany(INSERT_UNRESOLVED_SQL, rows)
+        except sqlite3.Error as exc:
+            raise IndexStoreError(
+                f"cannot insert unresolved filesystem lines: {exc}",
+                details={"rows": len(rows)},
+            ) from exc
+
+    def count_unresolved(self, evidence_id: str, scan_id: str) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS n FROM filesystem_unresolved_lines "
+                "WHERE evidence_id = ? AND scan_id = ?",
+                (evidence_id, scan_id),
+            ).fetchone()
+            return int(row["n"])
+
+    def list_unresolved(
+        self, evidence_id: str, scan_id: str, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT line_no, raw_path, reason, inode, sequence, attribute_id, "
+                "fls_type, allocated, deleted, size, created_time, modified_time, "
+                "accessed_time, mft_modified_time, reallocated, raw_line, created_at "
+                "FROM filesystem_unresolved_lines "
+                "WHERE evidence_id = ? AND scan_id = ? "
+                "ORDER BY line_no LIMIT ?",
+                (evidence_id, scan_id, limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def resolve_directory_path(
-        self, evidence_id: str, scan_id: str, inode: int
+        self, evidence_id: str, scan_id: str, inode: int,
+        *, root_inode: int = 5,
     ) -> str | None:
-        if inode == 5:
+        if inode == root_inode:
             return ""
         with self._connect() as connection:
             row = connection.execute(
@@ -660,10 +929,11 @@ class IndexStore:
             return str(row["full_path"]) if row is not None else None
 
     def resolve_directory_inode(
-        self, evidence_id: str, scan_id: str, path: str
+        self, evidence_id: str, scan_id: str, path: str,
+        *, root_inode: int = 5,
     ) -> int | None:
         if path in {"", "/"}:
-            return 5
+            return root_inode
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT inode FROM filesystem_entries "
@@ -773,12 +1043,15 @@ class IndexStore:
             where += " AND extension = ?"
             params.append(extension)
         if search:
-            pattern = "%" + escape_like(search) + "%"
-            where += (
-                " AND (full_path LIKE ? ESCAPE '\\' "
-                "OR basename LIKE ? ESCAPE '\\')"
-            )
-            params.extend([pattern, pattern])
+            connection = self._connect()
+            try:
+                clause, clause_params = self._contains_clause(
+                    connection, evidence_id, scan_id, search
+                )
+            finally:
+                connection.close()
+            where += " AND " + clause
+            params.extend(clause_params)
         return self._paginated_query(
             where=where,
             params=params,
@@ -803,9 +1076,19 @@ class IndexStore:
         sort_dir: str,
         page: int,
         page_size: int,
+        modified_from: str | None = None, modified_to: str | None = None,
+        size_min: int | None = None, size_max: int | None = None,
     ) -> tuple[list[IndexedEntry], int]:
         filter_sql = ""
         filter_params: list[Any] = []
+        for value,operator in ((size_min,">="),(size_max,"<=")):
+            if value is not None:
+                filter_sql += f" AND size {operator} ?"
+                filter_params.append(value)
+        for bound,operator in ((modified_from,">="),(modified_to,"<=")):
+            if bound:
+                filter_sql += f" AND julianday(modified_time) {operator} julianday(?)"
+                filter_params.append(bound)
         if extension:
             filter_sql += " AND extension = ?"
             filter_params.append(extension)
@@ -861,22 +1144,53 @@ class IndexStore:
 
         where = "evidence_id = ? AND scan_id = ?"
         params: list[Any] = [evidence_id, scan_id]
-        pattern = "%" + escape_like(query) + "%"
-        where += (
-            " AND (full_path LIKE ? ESCAPE '\\' "
-            "OR basename LIKE ? ESCAPE '\\')"
-        )
-        params.extend([pattern, pattern])
+        # Verify schema/FTS availability for this query; use FTS trigram for
+        # >=3 character contains queries with a LIKE post-filter (identical
+        # semantics), otherwise fall back to LIKE.
+        try:
+            check = self._connect()
+            try:
+                clause, clause_params = self._contains_clause(
+                    check, evidence_id, scan_id, query
+                )
+            finally:
+                check.close()
+        except sqlite3.Error:
+            pattern = "%" + escape_like(query) + "%"
+            clause = (
+                "(full_path LIKE ? ESCAPE '\\' OR basename LIKE ? ESCAPE '\\')"
+            )
+            clause_params = [pattern, pattern]
+        where += " AND " + clause
+        params.extend(clause_params)
         params.extend(filter_params)
         where += filter_sql
-        return self._paginated_query(
-            where=where,
-            params=params,
-            sort=sort,
-            sort_dir=sort_dir,
-            page=page,
-            page_size=page_size,
-        )
+        try:
+            return self._paginated_query(
+                where=where,
+                params=params,
+                sort=sort,
+                sort_dir=sort_dir,
+                page=page,
+                page_size=page_size,
+            )
+        except sqlite3.Error:
+            # Corrupt/unsupported FTS table: retry with plain LIKE.
+            pattern = "%" + escape_like(query) + "%"
+            fallback_where = (
+                "evidence_id = ? AND scan_id = ? AND "
+                "(full_path LIKE ? ESCAPE '\\' OR basename LIKE ? ESCAPE '\\')"
+                + filter_sql
+            )
+            fallback_params = [evidence_id, scan_id, pattern, pattern, *filter_params]
+            return self._paginated_query(
+                where=fallback_where,
+                params=fallback_params,
+                sort=sort,
+                sort_dir=sort_dir,
+                page=page,
+                page_size=page_size,
+            )
 
     # ------------------------------------------------------------------
     # tree navigation
@@ -1019,6 +1333,80 @@ class IndexStore:
                 ).fetchone()["n"]
             )
         return max(1, (position // page_size) + 1)
+
+    def tree_named_child(
+        self,
+        evidence_id: str,
+        scan_id: str,
+        parent_id: int | None,
+        name: str,
+        *,
+        case_insensitive: bool,
+        include_deleted: bool,
+        directories_only: bool,
+    ) -> IndexedEntry:
+        """Find a direct child, preferring exact spelling before NOCASE fallback."""
+        where = "evidence_id = ? AND scan_id = ? AND parent_id IS ?"
+        params: list[Any] = [evidence_id, scan_id, parent_id]
+        if parent_id is None:
+            # Unlinked orphans are exposed by the tree but have no resolvable
+            # absolute path until their parent appears in the index.
+            where += " AND parent_path = ''"
+        if not include_deleted:
+            where += " AND deleted = 0"
+        if directories_only:
+            where += " AND entry_type = 'directory'"
+        collation = "NOCASE" if case_insensitive else "BINARY"
+        where += f" AND basename = ? COLLATE {collation}"
+        params.append(name)
+        with self._connect() as connection:
+            row = connection.execute(
+                f"SELECT {ENTRY_COLUMNS}, parent_id FROM filesystem_entries "
+                f"WHERE {where} ORDER BY (basename = ? COLLATE BINARY) DESC, "
+                "deleted, allocated DESC, id LIMIT 1",
+                [*params, name],
+            ).fetchone()
+        if row is None:
+            raise EntryNotFoundError(
+                "index path was not found in this evidence", details={"name": name}
+            )
+        return IndexedEntry.from_row(row)
+
+    def tree_prefix_children(
+        self,
+        evidence_id: str,
+        scan_id: str,
+        parent_id: int | None,
+        prefix: str,
+        *,
+        case_insensitive: bool,
+        include_deleted: bool,
+        directories_only: bool,
+        limit: int,
+    ) -> tuple[list[IndexedEntry], bool]:
+        """Return a bounded page of direct child names with a literal prefix."""
+        where = "evidence_id = ? AND scan_id = ? AND parent_id IS ?"
+        params: list[Any] = [evidence_id, scan_id, parent_id]
+        if parent_id is None:
+            where += " AND parent_path = ''"
+        if not include_deleted:
+            where += " AND deleted = 0"
+        if directories_only:
+            where += " AND entry_type = 'directory'"
+        where += " AND basename LIKE ? ESCAPE '\\'"
+        params.append(escape_like(prefix) + "%")
+        if not case_insensitive:
+            # SQLite LIKE is ASCII-case-insensitive even with COLLATE BINARY.
+            where += " AND substr(basename, 1, length(?)) = ? COLLATE BINARY"
+            params.extend([prefix, prefix])
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT {ENTRY_COLUMNS}, parent_id FROM filesystem_entries "
+                f"WHERE {where} ORDER BY basename COLLATE NOCASE, "
+                "basename COLLATE BINARY, deleted, allocated DESC, id LIMIT ?",
+                [*params, limit + 1],
+            ).fetchall()
+        return [IndexedEntry.from_row(row) for row in rows[:limit]], len(rows) > limit
 
     def get_entry_by_path(
         self, evidence_id: str, scan_id: str, full_path: str

@@ -175,7 +175,7 @@
     if (group && page === 1) {
       group.setAttribute("aria-busy", "true");
       group.textContent = "";
-      group.appendChild(el("div", "tree-loading", "Loading keys…"));
+      group.appendChild(el("div", "tree-loading", "Đang tải key…"));
     }
     var url =
       "/registry/hives/" + this.hiveId + "/keys?parent_key_id=" + keyId +
@@ -184,7 +184,7 @@
       .then(function (response) {
         return response.json().then(function (data) {
           if (!response.ok || !data.ok) {
-            throw new Error((data.error && data.error.message) || "load failed");
+            throw new Error((data.error && data.error.message) || "tải thất bại");
           }
           return data;
         });
@@ -200,7 +200,7 @@
           group.textContent = "";
           var box = el("div", "tree-error");
           box.setAttribute("role", "alert");
-          box.appendChild(el("strong", null, "Could not load registry keys."));
+          box.appendChild(el("strong", null, "Không thể tải key registry."));
           box.appendChild(el("p", null, err.message));
           var retry = el("button", "tree-btn", "Retry");
           retry.type = "button";
@@ -250,7 +250,7 @@
       group.appendChild(button);
     }
     if (!(data.items || []).length) {
-      group.appendChild(el("div", "tree-empty", "No subkeys"));
+      group.appendChild(el("div", "tree-empty", "Không có key con"));
     }
     this.applyFilter();
   };
@@ -266,7 +266,7 @@
     node.setAttribute("aria-expanded", "false");
     node.setAttribute(
       "aria-label",
-      item.name + " registry key, " + item.value_count + " values"
+      item.name + " registry key, " + item.value_count + " giá trị"
     );
     var row = el("div", "tree-row");
     row.setAttribute("data-registry-row", "");
@@ -392,7 +392,7 @@
         self.detail.textContent = "";
         var box = el("div", "tree-error");
         box.setAttribute("role", "alert");
-        box.textContent = "Could not load key values: " + err.message;
+        box.textContent = "Không thể tải giá trị key: " + err.message;
         self.detail.appendChild(box);
       });
   };
@@ -407,7 +407,7 @@
       .then(function (response) {
         return response.json().then(function (data) {
           if (!response.ok || !data.ok) {
-            throw new Error((data.error && data.error.message) || "reveal failed");
+            throw new Error((data.error && data.error.message) || "hiển thị thất bại");
           }
           return data;
         });
@@ -426,7 +426,7 @@
         });
       })
       .catch(function (err) {
-        self.detail.textContent = "Could not reveal key: " + err.message;
+        self.detail.textContent = "Không thể hiển thị key: " + err.message;
       });
   };
 

@@ -77,10 +77,24 @@ class HiveCandidate:
     error_code: str | None = None
     error_message: str | None = None
 
+    @property
+    def validation_status(self) -> str:
+        """Distinguish candidate discovery, header validation and indexing."""
+        if self.signature_status == "valid":
+            return "valid_header"
+        if self.state == "failed" and (
+            "invalid_signature" in (self.error_code or "")
+            or "signature" in (self.error_message or "").lower()
+            or "regf" in (self.error_message or "").lower()
+        ):
+            return "invalid_header"
+        return "not_validated"
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["trust"] = TRUST_LABEL
         data["index_status"] = self.index_status or self.state or "not_indexed"
+        data["validation_status"] = self.validation_status
         return data
 
 

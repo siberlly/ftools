@@ -69,7 +69,7 @@
         slot.removeAttribute("aria-busy");
         slot.textContent = "";
         var box = el("div", "alert error");
-        box.appendChild(el("strong", null, "Preview failed. "));
+        box.appendChild(el("strong", null, "Xem trước thất bại. "));
         box.appendChild(el("span", null, err.message));
         slot.appendChild(box);
       });
@@ -97,8 +97,8 @@
         var inspector = panel.querySelector("[data-packet-inspector]");
         if (inspector) {
           inspector.removeAttribute("data-current-packet");
-          inspector.querySelector("[data-packet-title]").textContent = "Packet details";
-          inspector.querySelector("[data-packet-status]").textContent = "Loading packet list…";
+          inspector.querySelector("[data-packet-title]").textContent = "Chi tiết gói tin";
+          inspector.querySelector("[data-packet-status]").textContent = "Đang tải danh sách gói tin…";
           inspector.querySelector("[data-packet-layers]").textContent = "";
           inspector.querySelector("[data-packet-hex]").textContent = "";
           inspector.querySelector("[data-packet-payload]").textContent = "";
@@ -125,11 +125,11 @@
       "/entries/" + encodeURIComponent(card.getAttribute("data-preview-entry")) +
       "/pcap/packets");
     var url = base + "?" + params.toString();
-    status.textContent = state.loaded ? "Loading more packets…" : "Loading packets…";
+    status.textContent = state.loaded ? "Đang tải thêm gói tin…" : "Đang tải danh sách gói tin…";
     next.hidden = true;
     fetch(url, { credentials: "same-origin" }).then(function (response) {
       return response.json().then(function (data) {
-        if (!response.ok) throw new Error((data.error && (data.error.message || data.error)) || "Packet query failed");
+        if (!response.ok) throw new Error((data.error && (data.error.message || data.error)) || "Truy vấn gói tin thất bại");
         return data;
       });
     }).then(function (data) {
@@ -170,8 +170,8 @@
           var inspector = document.querySelector("[data-packet-inspector]");
           if (inspector) {
             inspector.removeAttribute("data-current-packet");
-            inspector.querySelector("[data-packet-title]").textContent = "Packet details";
-            inspector.querySelector("[data-packet-status]").textContent = "No matching packet on this page.";
+            inspector.querySelector("[data-packet-title]").textContent = "Chi tiết gói tin";
+            inspector.querySelector("[data-packet-status]").textContent = "Không có gói tin khớp trong trang này.";
             inspector.querySelector("[data-packet-layers]").textContent = "";
             inspector.querySelector("[data-packet-hex]").textContent = "";
             inspector.querySelector("[data-packet-payload]").textContent = "";
@@ -187,7 +187,7 @@
       state.loading = false;
       status.textContent = error.message;
       if (analysis && state.hasMore) {
-        next.textContent = "Retry loading packets";
+        next.textContent = "Thử lại tải gói tin";
         next.hidden = false;
       }
     });
@@ -257,7 +257,7 @@
     var done = function () {
       if (!button) return;
       var previous = button.textContent;
-      button.textContent = "Copied";
+      button.textContent = "Đã sao chép";
       window.setTimeout(function () {
         button.textContent = previous;
       }, 1500);

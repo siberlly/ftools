@@ -36,14 +36,14 @@
             {% if cell.full %}
             <details class="cell-expand">
               <summary><code>{{ cell.text }}</code>{% if cell.length > 32 %}…{% endif %}</summary>
-              <div class="cell-full"><code>{{ cell.full }}</code>{% if cell.full_truncated %}<span class="muted"> (hex truncated; {{ cell.length }} bytes total)</span>{% endif %}</div>
+              <div class="cell-full"><code>{{ cell.full }}</code>{% if cell.full_truncated %}<span class="muted"> (hex bị cắt; {{ cell.length }} bytes total)</span>{% endif %}</div>
             </details>
             {% else %}<code>{{ cell.text }}</code>{% endif %}
           {% else %}
             {% if cell.full %}
             <details class="cell-expand">
               <summary>{{ cell.text }}…</summary>
-              <div class="cell-full">{{ cell.full }}{% if cell.full_truncated %}<span class="muted"> (value truncated at {{ cell.full|length }} chars; {{ cell.length }} total)</span>{% endif %}</div>
+              <div class="cell-full">{{ cell.full }}{% if cell.full_truncated %}<span class="muted"> (value bị cắt at {{ cell.full|length }} chars; {{ cell.length }} total)</span>{% endif %}</div>
             </details>
             {% else %}{{ cell.text }}{% endif %}
           {% endif %}
@@ -57,16 +57,16 @@
 <div class="entry-actions">
   {% if rows.offset > 0 %}
   <button type="button" class="link"
-          data-sqlite-page="{{ rows.table }}" data-sqlite-offset="{{ [rows.offset - rows.limit, 0]|max }}">Previous</button>
+          data-sqlite-page="{{ rows.table }}" data-sqlite-offset="{{ [rows.offset - rows.limit, 0]|max }}">Trước</button>
   {% endif %}
   {% if rows.has_more %}
   <button type="button" class="link"
-          data-sqlite-page="{{ rows.table }}" data-sqlite-offset="{{ rows.offset + rows.limit }}">Next</button>
+          data-sqlite-page="{{ rows.table }}" data-sqlite-offset="{{ rows.offset + rows.limit }}">Tiếp</button>
   {% endif %}
   <span class="muted small-note">
-    Values longer than the cell limit expand inline; BLOBs show hex.
+    Giá trị dài hơn giới hạn ô sẽ mở rộng inline; BLOB hiển thị hex.
   </span>
 </div>
 {% else %}
-<p class="muted small-note">No rows.</p>
+<p class="muted small-note">Không có dòng.</p>
 {% endif %}

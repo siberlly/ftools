@@ -126,9 +126,9 @@ def test_test_lookup_route(env) -> None:
         data={"hash_value": HASH, "csrf_token": token},
     )
     assert response.status_code == 200
-    assert "Report found" in response.text
+    assert "Đã tìm thấy báo cáo" in response.text
     assert HASH in response.text
-    assert "No engines reported malicious" in response.text
+    assert "Không có engine nào báo độc hại" in response.text
 
 
 def test_panel_disabled_without_key(env) -> None:
@@ -136,7 +136,7 @@ def test_panel_disabled_without_key(env) -> None:
     services.virustotal.remove_key()
     page = client.get(f"/evidence/{EVIDENCE}/entries/{entry_id}/virustotal")
     assert page.status_code == 200
-    assert "VirusTotal is not configured" in page.text
+    assert "VirusTotal chưa được cấu hình" in page.text
     assert "disabled" in page.text
     assert upstream.calls == 0
 
@@ -146,8 +146,8 @@ def test_get_panel_does_not_lookup(env) -> None:
     page = client.get(f"/evidence/{EVIDENCE}/entries/{entry_id}/virustotal")
     assert page.status_code == 200
     assert upstream.calls == 0
-    assert "Only the hash is sent" in page.text
-    assert "Look up SHA-256 on VirusTotal" in page.text
+    assert "Chỉ hash được gửi tới VirusTotal" in page.text
+    assert "Tra cứu SHA-256 trên VirusTotal" in page.text
 
 
 def test_lookup_then_cache(env) -> None:
@@ -158,7 +158,7 @@ def test_lookup_then_cache(env) -> None:
         data={"csrf_token": token},
     )
     assert response.status_code == 200
-    assert "Report found" in response.text
+    assert "Đã tìm thấy báo cáo" in response.text
     assert "live" in response.text
     assert upstream.calls == 1
     cached = client.post(
@@ -166,7 +166,7 @@ def test_lookup_then_cache(env) -> None:
         data={"csrf_token": token},
     )
     assert cached.status_code == 200
-    assert "cached" in cached.text
+    assert "đã cache" in cached.text
     assert upstream.calls == 1
     # Force refresh sends exactly one new request.
     refreshed = client.post(
@@ -218,8 +218,8 @@ def test_report_not_carried_to_other_entry(env) -> None:
         f"/evidence/{EVIDENCE}/entries/{other_id}/virustotal"
     )
     assert other.status_code == 200
-    assert "Report found" not in other.text
-    assert "cached" not in other.text
+    assert "Đã tìm thấy báo cáo" not in other.text
+    assert "đã cache" not in other.text
 
 
 def test_invalid_key_error_ui(env) -> None:
@@ -271,8 +271,8 @@ def test_cached_report_survives_reload(env) -> None:
     assert upstream.calls == 1
     page = client.get(f"/evidence/{EVIDENCE}/entries/{entry_id}/virustotal")
     assert page.status_code == 200
-    assert "Report found" in page.text
-    assert "cached" in page.text
+    assert "Đã tìm thấy báo cáo" in page.text
+    assert "đã cache" in page.text
     assert upstream.calls == 1
 
 

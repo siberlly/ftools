@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from .errors import DFIRError
 from .models import TRUST_LABEL
 
-INDEX_SCHEMA_VERSION = 3
+INDEX_SCHEMA_VERSION = 4
 INDEX_STATUSES = {
     "pending",
     "running",
@@ -441,6 +441,7 @@ class IndexStatus:
     entries_seen: int = 0
     entries_indexed: int = 0
     parse_errors: int = 0
+    unresolved: int = 0
     deleted_files: int = 0
     deleted_directories: int = 0
     allocated_files: int = 0
@@ -467,6 +468,7 @@ class IndexProgress:
     entries_seen: int
     entries_indexed: int
     parse_errors: int
+    unresolved: int
     deleted_files: int
     deleted_directories: int
     current_path: str | None
@@ -484,6 +486,7 @@ class IndexProgress:
             entries_seen=status.entries_seen,
             entries_indexed=status.entries_indexed,
             parse_errors=status.parse_errors,
+            unresolved=status.unresolved,
             deleted_files=status.deleted_files,
             deleted_directories=status.deleted_directories,
             current_path=status.current_path,
@@ -590,6 +593,10 @@ class FileSearchQuery:
     page_size: int = 100
     sort: str = "path"
     sort_dir: str = "asc"
+    modified_from: str | None = None
+    modified_to: str | None = None
+    size_min: int | None = None
+    size_max: int | None = None
 
     @classmethod
     def create(
@@ -605,14 +612,37 @@ class FileSearchQuery:
         page_size: int | None = None,
         sort: str = "path",
         sort_dir: str = "asc",
+        modified_from: str | None = None,
+        modified_to: str | None = None,
+        size_min: int | None = None,
+        size_max: int | None = None,
         default_page_size: int = 100,
         max_page_size: int = 500,
     ) -> "FileSearchQuery":
-        text = validate_search_text(query, required=True) or ""
+        text = validate_search_text(query, required=not (modified_from or modified_to or size_min is not None or size_max is not None)) or ""
+        if exact and ("/" in text or "\\" in text):
+            text = text.replace("\\", "/").strip("/")
+        for value in (size_min,size_max):
+            if value is not None and (type(value) is not int or value<0 or value>(1<<63)-1):
+                raise InvalidSearchQueryError("Size bounds must be nonnegative integers within signed 64-bit range")
+        if size_min is not None and size_max is not None and size_min>size_max:
+            raise InvalidSearchQueryError("size_min must not exceed size_max")
         if deleted_only and allocated_only:
             raise InvalidSearchQueryError(
                 "deleted_only and allocated_only are mutually exclusive"
             )
+        from datetime import datetime
+        bounds=[]
+        for value in (modified_from,modified_to):
+            if value:
+                try:
+                    parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+                    if parsed.tzinfo is None: raise ValueError("Timezone required")
+                except ValueError as exc:
+                    raise InvalidSearchQueryError("Modified time must be ISO-8601 with timezone") from exc
+                bounds.append(parsed)
+        if len(bounds)==2 and bounds[0]>bounds[1]:
+            raise InvalidSearchQueryError("modified_from must not exceed modified_to")
         sort, sort_dir = validate_sort(sort, sort_dir)
         return cls(
             query=text,
@@ -627,6 +657,8 @@ class FileSearchQuery:
                 default_size=default_page_size,
                 max_size=max_page_size,
             ),
+            modified_from=modified_from, modified_to=modified_to,
+            size_min=size_min, size_max=size_max,
             sort=sort,
             sort_dir=sort_dir,
         )

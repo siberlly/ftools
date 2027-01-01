@@ -1,29 +1,29 @@
 <div class="detail-panel browser-summary">
   <div class="detail-head">
-    <h3>Activity summary</h3>
+    <h3>Tóm tắt hoạt động</h3>
     <span class="muted small-note">
       {{ summary.time_from or "—" }} → {{ summary.time_to or "—" }}
     </span>
   </div>
   <div class="stat-grid">
-    <div class="stat"><span class="stat-value">{{ summary.total_visits }}</span><span class="stat-label">Visits</span></div>
-    <div class="stat"><span class="stat-value">{{ summary.total_downloads }}</span><span class="stat-label">Downloads</span></div>
+    <div class="stat"><span class="stat-value">{{ summary.total_visits }}</span><span class="stat-label">Lượt truy cập</span></div>
+    <div class="stat"><span class="stat-value">{{ summary.total_downloads }}</span><span class="stat-label">Tải xuống</span></div>
     <div class="stat"><span class="stat-value">{{ summary.total_cache }}</span><span class="stat-label">Cache records</span></div>
     <div class="stat"><span class="stat-value">{{ summary.executable_downloads }}</span><span class="stat-label">Exe/archive downloads</span></div>
-    <div class="stat"><span class="stat-value">{{ summary.total_download_bytes|filesize }}</span><span class="stat-label">Download bytes</span></div>
+    <div class="stat"><span class="stat-value">{{ summary.total_download_bytes|filesize }}</span><span class="stat-label">Tải xuống bytes</span></div>
   </div>
 
   <div class="browser-summary-columns">
     <section>
-      <h4>Users</h4>
+      <h4>Người dùng</h4>
       <ul class="small-note">
         {% for name, count in summary.users.items() %}<li>{{ name }} · {{ count }}</li>{% else %}<li class="muted">—</li>{% endfor %}
       </ul>
-      <h4>Browsers</h4>
+      <h4>Trình duyệt</h4>
       <ul class="small-note">
         {% for name, count in summary.browsers.items() %}<li>{{ name }} · {{ count }}</li>{% else %}<li class="muted">—</li>{% endfor %}
       </ul>
-      <h4>Download states</h4>
+      <h4>Tải xuống states</h4>
       <ul class="small-note">
         {% for name, count in summary.download_states.items() %}<li>{{ name }} · {{ count }}</li>{% else %}<li class="muted">—</li>{% endfor %}
       </ul>

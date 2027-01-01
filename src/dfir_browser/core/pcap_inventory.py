@@ -18,7 +18,7 @@ from .pcap_dns import iter_tcp_messages, parse_message
 from .pcap_session import SessionTracker
 from .pcap_tls import is_tls_hello, parse_tls_stream
 
-INVENTORY_VERSION = 1
+INVENTORY_VERSION = 2
 
 MAX_HOSTS = 50_000
 MAX_SESSIONS = 50_000
@@ -173,7 +173,7 @@ def build_inventory(path: Path) -> dict:
         payload = decoded.get("payload") or b""
         flags = set(tcp["flags"]) if tcp else set()
         session = tracker.observe(session_protocol, (src, sport), (dst, dport),
-                                  packet=number, stamp=stamp, flags=flags)
+                                  packet=number, stamp=stamp, flags=flags, seq=tcp["seq"] if tcp else None)
         if session is None:
             continue
         if source_host is not None:

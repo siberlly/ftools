@@ -1,54 +1,52 @@
 <div class="evtx-detail-panel" data-record-id="{{ event.record_id }}">
   <header class="dir-panel-head">
     <div>
-      <h3 class="dir-panel-title">Event {{ event.record_id }}</h3>
+      <h3 class="dir-panel-title">Sự kiện {{ event.record_id }}</h3>
       <p class="muted path-line">
-        {{ event.channel or "unknown channel" }} &middot;
-        {{ event.provider_name or "unknown provider" }}
+        {{ event.channel or "kênh không rõ" }} &middot;
+        {{ event.provider_name or "nhà cung cấp không rõ" }}
         {% if event.event_id is not none %}&middot; Event ID {{ event.event_id }}{% endif %}
       </p>
     </div>
     <div class="dir-panel-badges">
-      <span class="badge kind">{{ event.level_name or "level unknown" }}</span>
-      {% if event.message_status != 'available' %}<span class="badge unalloc">message_unavailable</span>{% endif %}
-      {% if event.truncated %}<span class="badge unalloc">truncated</span>{% endif %}
+      <span class="badge kind">{{ event.level_name or "mức không rõ" }}</span>
+      {% if event.message_status != 'available' %}<span class="badge unalloc">không có thông điệp</span>{% endif %}
+      {% if event.truncated %}<span class="badge unalloc">bị cắt</span>{% endif %}
     </div>
   </header>
 
   <dl class="file-facts">
-    <dt>Timestamp (UTC)</dt><dd>{{ event.timestamp_utc or "unknown" }}</dd>
+    <dt>Thời gian (UTC)</dt><dd>{{ event.timestamp_utc or "unknown" }}</dd>
     {% if event.timestamp_raw and event.timestamp_raw != event.timestamp_utc %}
-    <dt>Raw timestamp</dt><dd><code>{{ event.timestamp_raw }}</code></dd>
+    <dt>Thời gian gốc</dt><dd><code>{{ event.timestamp_raw }}</code></dd>
     {% endif %}
-    <dt>Computer</dt><dd>{{ event.computer or "unknown" }}</dd>
-    <dt>User SID</dt><dd><code>{{ event.user_sid or "not recorded" }}</code></dd>
+    <dt>Máy tính</dt><dd>{{ event.computer or "không rõ" }}</dd>
+    <dt>SID người dùng</dt><dd><code>{{ event.user_sid or "chưa ghi" }}</code></dd>
     <dt>Task / Opcode</dt>
     <dd>{{ event.task if event.task is not none else "-" }} / {{ event.opcode if event.opcode is not none else "-" }}</dd>
-    <dt>Keywords</dt><dd><code>{{ event.keywords or "" }}</code></dd>
-    <dt>Process / Thread</dt>
+    <dt>Từ khóa</dt><dd><code>{{ event.keywords or "" }}</code></dd>
+    <dt>Tiến trình / Thread</dt>
     <dd>{{ event.process_id if event.process_id is not none else "-" }} / {{ event.thread_id if event.thread_id is not none else "-" }}</dd>
     <dt>Activity ID</dt><dd><code>{{ event.activity_id or "" }}</code></dd>
-    <dt>Related activity</dt><dd><code>{{ event.related_activity_id or "" }}</code></dd>
-    <dt>Version</dt><dd>{{ event.version if event.version is not none else "" }}</dd>
+    <dt>Hoạt động liên quan</dt><dd><code>{{ event.related_activity_id or "" }}</code></dd>
+    <dt>Phiên bản</dt><dd>{{ event.version if event.version is not none else "" }}</dd>
     <dt>Record ID</dt><dd>{{ event.record_id }}</dd>
-    <dt>Raw XML SHA-256</dt><dd><code class="hash">{{ event.raw_xml_sha256 or "" }}</code></dd>
+    <dt>XML gốc SHA-256</dt><dd><code class="hash">{{ event.raw_xml_sha256 or "" }}</code></dd>
   </dl>
 
   {% if log %}
   <p class="small-note muted">
-    Source: <code>{{ log.evidence_path }}</code>
-    &middot; MFT {{ log.inode if log.inode is not none else "unknown" }}
+    Nguồn: <code>{{ log.evidence_path }}</code>
+    {% if not log.item_id %}&middot; MFT {{ log.inode if log.inode is not none else "unknown" }}{% endif %}
     &middot; SHA-256 <code class="hash">{{ log.sha256 or "n/a" }}</code>
   </p>
   {% endif %}
 
   {% if event.message %}
-  <div class="alert ok"><strong>Rendered message</strong><p>{{ event.message }}</p></div>
+  <div class="alert ok"><strong>Thông điệp hiển thị</strong><p>{{ event.message }}</p></div>
   {% else %}
   <div class="alert warn">
-    <strong>message_unavailable.</strong> This image does not include the Windows
-    message resource DLLs, so no rendered message exists. Structured EventData
-    and raw XML are shown instead; no text is generated.
+    <strong>không có thông điệp.</strong> Image này không chứa DLL tài nguyên thông điệp Windows nên không có thông điệp hiển thị. Hiển thị EventData có cấu trúc và XML gốc thay thế; không tạo văn bản giả.
   </div>
   {% endif %}
 
@@ -56,7 +54,7 @@
   <h4>EventData</h4>
   <div class="table-wrap">
     <table class="listing compact evtx-data">
-      <thead><tr><th>Field</th><th>Value</th></tr></thead>
+      <thead><tr><th>Trường</th><th>Giá trị</th></tr></thead>
       <tbody>
         {% for key, value in event.event_data.items() %}
         <tr>
@@ -94,17 +92,15 @@
   {% endif %}
 
   {% if include_raw_xml and event.raw_xml %}
-  <h4>Raw XML{% if event.raw_xml_truncated %} (truncated){% endif %}</h4>
+  <h4>XML gốc{% if event.raw_xml_truncated %} (bị cắt){% endif %}</h4>
   <pre class="raw evtx-raw-xml">{{ event.raw_xml }}</pre>
   {% else %}
   <p class="small-note muted">
-    Raw XML is hidden. Use the <strong>Raw XML</strong> action to load it
-    explicitly.
+    XML gốc đang bị ẩn. Dùng hành động <strong>XML gốc</strong> để tải rõ.
   </p>
   {% endif %}
 
   <p class="small-note muted">
-    Event data is untrusted evidence. Commands, scripts and paths inside an
-    event are never executed.
+    Dữ liệu sự kiện là bằng chứng không đáng tin cậy. Lệnh, script và đường dẫn trong sự kiện không bao giờ được thực thi.
   </p>
 </div>

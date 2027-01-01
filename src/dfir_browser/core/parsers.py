@@ -55,6 +55,19 @@ class FlsLineError(ValueError):
     """Raised when one recursive fls line cannot be parsed."""
 
 
+class FlsUnresolvedLine(FlsLineError):
+    """A structurally valid fls line whose target cannot be named safely.
+
+    Currently this is used for paths ending in ``/`` (empty basename in the
+    TSK output).  The raw path and all factual metadata are retained; no
+    basename, extension or entry type is invented.
+    """
+
+    def __init__(self, message: str, *, metadata: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.metadata = dict(metadata)
+
+
 @dataclass(slots=True)
 class ParsedIndexLine:
     full_path: str
@@ -90,7 +103,13 @@ def normalize_timestamp(value: str | None) -> str | None:
 
 
 def parse_fls_index_line(line: str) -> ParsedIndexLine:
-    """Parse one ``fls -r -p -l`` line, including ADS / inode-only rows."""
+    """Parse one ``fls -r -p -l`` line, including ADS / inode-only rows.
+
+    A path that ends with ``/`` has no basename in TSK's output.  Guessing a
+    name/type would fabricate forensic evidence, so the line is reported as an
+    :class:`FlsUnresolvedLine` carrying the raw path plus the factual metadata
+    (inode, type markers, timestamps, size) for separate storage.
+    """
     match = INDEX_FLS_RE.match(line.rstrip("\r"))
     if not match:
         raise FlsLineError("line does not match fls -r -p -l format")
@@ -99,12 +118,56 @@ def parse_fls_index_line(line: str) -> ParsedIndexLine:
     if len(fields) < 6:
         raise FlsLineError("line has fewer than 6 tab-separated fields")
 
-    name = fields[0]
-    if not name:
+    raw_name = fields[0]
+    if not raw_name:
         raise FlsLineError("line has an empty name")
 
-    if name.startswith("/"):
-        name = name[1:]
+    name = raw_name[1:] if raw_name.startswith("/") else raw_name
+    trailing_slash = name.endswith("/")
+
+    size_raw = fields[5].strip()
+    if size_raw and not re.fullmatch(r"-?\d+", size_raw):
+        raise FlsLineError("line has an invalid size field")
+    size = int(size_raw) if size_raw else None
+
+    kind = match.group("kind")
+    metakind = match.group("metakind")
+    deleted = bool(match.group("star")) or kind == "-"
+    inode = int(match.group("inode"))
+    sequence = (
+        int(match.group("seq")) if match.group("seq") is not None else None
+    )
+    attribute_id = (
+        int(match.group("attr")) if match.group("attr") is not None else None
+    )
+    fls_type = f"{kind}/{metakind}"
+    reallocated = bool(match.group("realloc"))
+    mtime = normalize_timestamp(fields[1])
+    atime = normalize_timestamp(fields[2])
+    ctime = normalize_timestamp(fields[3])
+    crtime = normalize_timestamp(fields[4])
+
+    if trailing_slash:
+        raise FlsUnresolvedLine(
+            "line has an empty basename (path ends with '/'): "
+            "raw record retained as unresolved",
+            metadata={
+                "raw_path": raw_name,
+                "inode": inode,
+                "sequence": sequence,
+                "attribute_id": attribute_id,
+                "fls_type": fls_type,
+                "allocated": not deleted,
+                "deleted": deleted,
+                "size": size,
+                "mtime": mtime,
+                "atime": atime,
+                "ctime": ctime,
+                "crtime": crtime,
+                "reallocated": reallocated,
+            },
+        )
+
     parent_path, separator, basename = name.rpartition("/")
     if not separator:
         parent_path = ""
@@ -119,14 +182,6 @@ def parse_fls_index_line(line: str) -> ParsedIndexLine:
         else ""
     )
 
-    size_raw = fields[5].strip()
-    if size_raw and not re.fullmatch(r"-?\d+", size_raw):
-        raise FlsLineError("line has an invalid size field")
-    size = int(size_raw) if size_raw else None
-
-    kind = match.group("kind")
-    metakind = match.group("metakind")
-    deleted = bool(match.group("star")) or kind == "-"
     kind_lower = kind.lower()
     metakind_lower = metakind.lower()
     entry_type = (
@@ -141,23 +196,19 @@ def parse_fls_index_line(line: str) -> ParsedIndexLine:
         parent_path=parent_path,
         basename=basename,
         extension=extension,
-        inode=int(match.group("inode")),
-        sequence=(
-            int(match.group("seq")) if match.group("seq") is not None else None
-        ),
-        attribute_id=(
-            int(match.group("attr")) if match.group("attr") is not None else None
-        ),
-        fls_type=f"{kind}/{metakind}",
+        inode=inode,
+        sequence=sequence,
+        attribute_id=attribute_id,
+        fls_type=fls_type,
         entry_type=entry_type,
         allocated=not deleted,
         deleted=deleted,
         size=size,
-        mtime=normalize_timestamp(fields[1]),
-        atime=normalize_timestamp(fields[2]),
-        ctime=normalize_timestamp(fields[3]),
-        crtime=normalize_timestamp(fields[4]),
-        reallocated=bool(match.group("realloc")),
+        mtime=mtime,
+        atime=atime,
+        ctime=ctime,
+        crtime=crtime,
+        reallocated=reallocated,
     )
 
 

@@ -6,12 +6,12 @@
      data-preview-offset="{{ render_offset }}"
      data-preview-limit="{{ render_limit or '' }}">
   <div class="detail-head">
-    <h3>Preview content</h3>
+    <h3>Xem trước nội dung</h3>
     {% if error %}
-    <span class="badge deleted">extraction failed</span>
+    <span class="badge deleted">trích xuất thất bại</span>
     {% elif pv %}
     <span class="badge {% if pv.truncated %}unalloc{% else %}ok{% endif %}">
-      {{ "truncated" if pv.truncated else "ready" }}
+      {{ "bị cắt" if pv.truncated else "ready" }}
     </span>
     <span class="badge kind">{{ pv.preview_mode }}</span>
     {% if pv.mime_type == 'inode/symlink' %}<span class="badge unalloc">symlink</span>{% endif %}
@@ -21,73 +21,66 @@
 
   {% if error %}
   <div class="alert error" role="alert">
-    <strong>Preview could not be produced.</strong>
+    <strong>Không thể tạo xem trước.</strong>
     <p class="small-note"><code>{{ error_code }}</code> {{ error }}</p>
     <p class="muted small-note">
-      Only files inside this evidence and inside the case export directory can
-      be previewed. Nothing was executed.
+      Chỉ có thể xem trước tệp nằm trong bằng chứng này và thư mục xuất của vụ việc. Không có gì bị thực thi.
     </p>
   </div>
   {% else %}
   <dl class="file-facts preview-facts">
-    <dt>Detected type</dt>
+    <dt>Loại nhận diện</dt>
     <dd>
       {{ pv.detected_type }}
       {% if pv.mime_type %} &middot; <code>{{ pv.mime_type }}</code>{% endif %}
     </dd>
-    <dt>Encoding</dt><dd>{{ pv.encoding or "not applicable (binary)" }}</dd>
-    <dt>Size</dt>
+    <dt>Encoding</dt><dd>{{ pv.encoding or "không áp dụng (nhị phân)" }}</dd>
+    <dt>Kích thước</dt>
     <dd>{{ pv.total_size|filesize }} ({{ pv.total_size }} bytes)</dd>
-    <dt>Viewing</dt>
+    <dt>Đang xem</dt>
     <dd>
-      bytes {{ pv.offset }}–{{ pv.offset + pv.returned_bytes }} of
-      {{ pv.total_size }} &middot; {{ pv.returned_bytes }} byte(s) returned
-      {% if pv.lines_returned %} &middot; {{ pv.lines_returned }} line(s){% endif %}
+      byte {{ pv.offset }}–{{ pv.offset + pv.returned_bytes }} / {{ pv.total_size }} &middot; trả về {{ pv.returned_bytes }} byte
+      {% if pv.lines_returned %} &middot; {{ pv.lines_returned }} dòng{% endif %}
     </dd>
-    <dt>Limit</dt>
-    <dd>{{ pv.byte_limit }} byte(s){% if pv.line_limit %} / {{ pv.line_limit }} line(s){% endif %}</dd>
+    <dt>Giới hạn</dt>
+    <dd>{{ pv.byte_limit }} byte{% if pv.line_limit %} / {{ pv.line_limit }} dòng{% endif %}</dd>
   </dl>
 
   {% if pv.truncated %}
   <div class="alert warn" role="status">
-    <strong>Preview truncated.</strong>
-    The file is larger than the requested range or line limit. The preview
-    never silently cuts content: only the bytes and lines reported above were
-    loaded.
+    <strong>Xem trước bị cắt.</strong> Tệp lớn hơn phạm vi hoặc giới hạn dòng yêu cầu. Xem trước không bao giờ âm thầm cắt nội dung: chỉ byte và dòng được báo ở trên được tải.
   </div>
   {% endif %}
 
   {% if pv.registry %}
   <div class="preview-registry" data-preview-registry>
     <p class="small-note">
-      This is a Windows Registry Hive
-      (<code>{{ pv.registry.hive_type }}</code>). Registry hives are binary, so
-      only a bounded hex view and header metadata are shown here.
+      Đây là Hive Registry Windows (<code>{{ pv.registry.hive_type }}</code>). Hive Registry là nhị phân nên chỉ hiển thị hex có giới hạn và metadata header tại đây.
     </p>
     <dl class="file-facts">
       <dt>regf signature</dt>
       <dd>
         {% if pv.registry.header.signature_valid %}
-        <span class="badge ok">valid ({{ pv.registry.header.signature }})</span>
+        <span class="badge ok">hợp lệ ({{ pv.registry.header.signature }})</span>
         {% else %}
-        <span class="badge deleted">missing</span>
+        <span class="badge deleted">thiếu</span>
         {% endif %}
       </dd>
       <dt>Sequence</dt>
       <dd>
         {{ pv.registry.header.primary_sequence }} /
         {{ pv.registry.header.secondary_sequence }}
-        {% if pv.registry.header.dirty %}<span class="badge unalloc">dirty</span>{% endif %}
+        {% if pv.registry.header.dirty %}<span class="badge unalloc">bẩn</span>{% endif %}
       </dd>
-      <dt>Format version</dt>
+      <dt>Phiên bản định dạng</dt>
       <dd>{{ pv.registry.header.major_version }}.{{ pv.registry.header.minor_version }} &middot; minor {{ pv.registry.header.minor_format_version }}</dd>
-      <dt>Hive bins size</dt>
+      <dt>Kích thước hive bins</dt>
       <dd>{{ pv.registry.header.hive_bins_data_size }} bytes</dd>
-      <dt>Parse state</dt>
+      <dt>Trạng thái phân tích</dt>
       <dd>
         {% if pv.registry.index_state in ('ready','partial') %}
         <span class="badge ok">{{ pv.registry.index_state }}</span>
-        {{ pv.registry.key_count }} keys / {{ pv.registry.value_count }} values
+        {{ pv.registry.key_count }} key / {{ pv.registry.value_count }} giá trị
         {% else %}
         <span class="badge unalloc">{{ pv.registry.index_state }}</span>
         {% endif %}
@@ -98,20 +91,20 @@
       <button type="button" class="tree-btn"
               data-open-registry-hive="{{ pv.registry.indexed_hive_id }}"
               data-registry-evidence="{{ evidence_id }}">
-        Open in Registry Explorer
+        Mở trong Registry Explorer
       </button>
       {% else %}
       <form hx-post="/evidence/{{ evidence_id }}/registry/{{ entry_id }}/index"
             hx-target="#preview-registry-status" hx-swap="innerHTML"
-            hx-confirm="Parse this registry hive now? The working copy is extracted read-only.">
+            hx-confirm="Phân tích hive registry này ngay? Bản sao làm việc được trích xuất chỉ đọc.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="rebuild" value="0">
-        <button type="submit" class="tree-btn">Parse hive</button>
+        <button type="submit" class="tree-btn">Phân tích hive</button>
       </form>
       <button type="button" class="tree-btn"
               data-open-registry-tab="{{ evidence_id }}"
               data-registry-entry="{{ entry_id }}">
-        Open in Registry Explorer
+        Mở trong Registry Explorer
       </button>
       {% endif %}
     </div>
@@ -121,19 +114,19 @@
 
   {% if pv.warnings %}
   <div class="alert warn small-note">
-    <strong>Warnings</strong>
+    <strong>Cảnh báo</strong>
     <ul>{% for warning in pv.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
 
   <div class="preview-toolbar">
     <label class="preview-search">
-      <span>Find in preview</span>
+      <span>Tìm trong xem trước</span>
       <input type="search" data-preview-search maxlength="200"
-             placeholder="Search loaded content" autocomplete="off">
+             placeholder="Tìm trong nội dung đã tải" autocomplete="off">
     </label>
-    <button type="button" class="tree-btn" data-preview-copy-all>Copy all</button>
-    <button type="button" class="tree-btn" data-preview-copy-selection>Copy selected text</button>
+    <button type="button" class="tree-btn" data-preview-copy-all>Sao chép tất cả</button>
+    <button type="button" class="tree-btn" data-preview-copy-selection>Sao chép văn bản đã chọn</button>
     <span class="muted small-note" data-preview-match-count></span>
   </div>
 
@@ -141,7 +134,7 @@
   <dl class="file-facts">
     <dt>SQLite</dt>
     <dd>
-      {{ pv.sqlite.table_count }} table(s)/view(s)
+      {{ pv.sqlite.table_count }} bảng/view
       · page size {{ pv.sqlite.page_size or "?" }}
       · encoding {{ pv.sqlite.encoding or "?" }}
       · user_version {{ pv.sqlite.user_version if pv.sqlite.user_version is not none else "?" }}
@@ -151,7 +144,7 @@
   {% if pv.sqlite.tables %}
   <div class="table-wrap">
     <table class="listing compact">
-      <thead><tr><th>Table</th><th>Kind</th><th class="num">Rows</th><th>Columns</th><th></th></tr></thead>
+      <thead><tr><th>Bảng</th><th>Loại</th><th class="num">Số dòng</th><th>Cột</th><th></th></tr></thead>
       <tbody>
         {% for table in pv.sqlite.tables %}
         <tr>
@@ -163,24 +156,22 @@
             {% if table.error %}<span class="badge deleted">{{ table.error }}</span>{% endif %}
           </td>
           <td><button type="button" class="link"
-                      data-sqlite-table="{{ table.name }}">Show rows</button></td>
+                      data-sqlite-table="{{ table.name }}">Hiện dòng</button></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   <p class="muted small-note">
-    Read-only: opened with <code>mode=ro&amp;immutable=1</code> and
-    <code>PRAGMA query_only</code>. Row counts are capped at 1000. Untrusted
-    evidence data.
+    Chỉ đọc: mở với <code>mode=ro&amp;immutable=1</code> và <code>PRAGMA query_only</code>. Số dòng bị giới hạn 1000. Dữ liệu bằng chứng không đáng tin cậy.
   </p>
   {% else %}
-  <p class="muted small-note">This SQLite file has no user tables.</p>
+  <p class="muted small-note">Tệp SQLite này không có bảng người dùng.</p>
   {% endif %}
   <div id="preview-sqlite-rows" class="preview-sqlite-rows" aria-live="polite"></div>
   {% elif pv.preview_mode == 'image' and pv.image %}
   <figure class="preview-image">
-    <img src="{{ pv.image.url }}" alt="Evidence image: {{ pv.filename }}"
+    <img src="{{ pv.image.url }}" alt="Ảnh bằng chứng: {{ pv.filename }}"
          loading="lazy" referrerpolicy="no-referrer">
     <figcaption class="small-note muted">
       {{ pv.detected_type }} &middot; {{ pv.image.width or "?" }}×{{ pv.image.height or "?" }} px
@@ -188,26 +179,26 @@
     </figcaption>
   </figure>
   <p class="muted small-note">
-    The image is served from the extracted copy with
-    <code>X-Content-Type-Options: nosniff</code> and a sandbox CSP. SVG and other
-    markup formats are never rendered as images. Untrusted evidence.
+    Ảnh được phục vụ từ bản sao trích xuất với
+    <code>X-Nội dung-Loại-Options: nosniff</code> và CSP sandbox. SVG và các định dạng markup khác không bao giờ được render dưới dạng ảnh. Bằng chứng không đáng tin cậy.
   </p>
   {% elif pv.preview_mode == 'pcap' %}
-  <p><a class="tree-btn" href="/evidence/{{ evidence_id }}/entries/{{ entry_id }}/pcap/analyze">Open full capture analysis</a></p>
-  <p class="muted small-note">Packet summary from the bounded capture prefix. Payloads are not decoded. Times are UTC where available.</p>
+  <p><a class="tree-btn" href="/evidence/{{ evidence_id }}/entries/{{ entry_id }}/pcap/analyze">Mở full capture analysis</a></p>
+  <p class="muted small-note">Tóm tắt gói tin từ phần đầu capture có giới hạn. Payload chưa được giải mã. Thời gian dùng UTC khi có.</p>
   <pre class="preview-text" data-preview-content tabindex="0" aria-label="PCAP packet summary">{{ pv.content }}</pre>
   <div data-pcap-panel>
-    <h4>Browse all packets</h4>
+    <h4>Duyệt tất cả gói tin</h4>
     <form data-pcap-filter class="preview-toolbar">
-      <label class="pcap-filter-query">Display filter <input name="query" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="tcp.port == 80 &amp;&amp; ip.src == 192.168.2.1"></label>
-      <button type="submit" class="tree-btn">Apply filter</button>
+      <label class="pcap-filter-query">Bộ lọc hiển thị <input name="query" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="tcp.port == 80 &amp;&amp; ip.src == 192.168.2.1"></label>
+      <button type="submit" class="tree-btn">Áp dụng bộ lọc</button>
     </form>
     <p class="muted small-note">Wireshark-style: <code>tcp</code>, <code>udp</code>, <code>http</code>, <code>dns</code>, <code>ip.src</code>, <code>ip.addr</code>, <code>tcp.port</code>, <code>tcp.flags.syn</code>, <code>http.request.uri</code>, <code>dns.qry.name</code>, <code>contains</code>, <code>matches</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>.</p>
     <p class="muted small-note" data-pcap-status></p>
-    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>UTC time</th><th>Length</th><th>Protocol / endpoints</th></tr></thead><tbody data-pcap-rows></tbody></table></div>
-    <button type="button" class="tree-btn" data-pcap-next hidden>Next packets</button>
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>#</th><th>UTC time</th><th>Độ dài</th><th>Giao thức / endpoints</th></tr></thead><tbody data-pcap-rows></tbody></table></div>
+    <button type="button" class="tree-btn" data-pcap-next hidden>Tiếp tục xem gói tin</button>
   </div>
   {% elif pv.preview_mode == 'text' %}
+  <p><a class="tree-btn" href="/evidence/{{ evidence_id }}/entries/{{ entry_id }}/log" target="_blank" rel="noopener">Đọc log · tìm kiếm &amp; đến dòng ↗</a></p>
   <div class="preview-scroll">
     <div class="preview-gutter" aria-hidden="true">{% for number in range(1, pv.lines_returned + 1) %}<span>{{ number }}</span>
 {% endfor %}</div>
@@ -228,36 +219,35 @@
     {% endif %}
     {% if pv.offset > 0 %}
     <button type="button" class="tree-btn"
-            data-preview-goto="0">Back to start</button>
+            data-preview-goto="0">Quay lại đầu</button>
     {% endif %}
     {% if pv.has_more and pv.next_offset is not none %}
     <button type="button" class="tree-btn"
             data-preview-goto="{{ pv.next_offset }}"
-            data-preview-mode="{{ pv.preview_mode }}">Load next {{ pv.byte_limit }} bytes</button>
+            data-preview-mode="{{ pv.preview_mode }}">Tải tiếp {{ pv.byte_limit }} byte</button>
     <button type="button" class="tree-btn"
             data-preview-goto="{{ pv.next_offset }}"
             data-preview-limit="262144"
-            data-preview-mode="{{ pv.preview_mode }}">Load 256 KiB</button>
+            data-preview-mode="{{ pv.preview_mode }}">Tải 256 KiB</button>
     <button type="button" class="tree-btn"
             data-preview-goto="{{ pv.next_offset }}"
             data-preview-limit="1048576"
-            data-preview-mode="{{ pv.preview_mode }}">Load 1 MiB</button>
+            data-preview-mode="{{ pv.preview_mode }}">Tải 1 MiB</button>
     {% endif %}
     <a class="tree-btn"
        href="/evidence/{{ evidence_id }}/entries/{{ pv.entry_id }}/download"
-       title="Download the extracted copy for full offline viewing">Download full copy</a>
+       title="Tải bản sao trích xuất để xem đầy đủ offline">Tải xuống bản sao đầy đủ</a>
     <button type="button" class="link"
             data-preview-goto="{{ pv.offset }}"
-            data-preview-mode="hex">Hex view</button>
+            data-preview-mode="hex">Xem hex</button>
     {% if pv.preview_mode != 'text' %}
     <button type="button" class="link"
             data-preview-goto="{{ pv.offset }}"
-            data-preview-mode="text">Text view</button>
+            data-preview-mode="text">Xem văn bản</button>
     {% endif %}
   </div>
   <p class="muted small-note">
-    Content is untrusted evidence. It is displayed as text only, never
-    executed, imported or opened by an application.
+    Nội dung là bằng chứng không đáng tin cậy. Chỉ hiển thị dạng văn bản, không bao giờ được thực thi, nhập hay mở bởi ứng dụng.
   </p>
   {% endif %}
 </div>

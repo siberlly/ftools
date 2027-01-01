@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import stat as stat_module
 import tempfile
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from .audit import get_correlation_id
 from .command import CommandResult, CommandRunner
 from .config import EwfMapping, Settings
 from .errors import DFIRError
@@ -179,6 +181,21 @@ class Registry:
             raise RegistryError("record has no evidence_id")
         with self._locked(exclusive=True):
             data = self._read()
+            data["evidences"][evidence_id] = record
+            data["version"] = REGISTRY_SCHEMA_VERSION
+            self._write(data)
+
+    def register(self, record: dict[str, Any]) -> None:
+        evidence_id = record["evidence_id"]
+        with self._locked(exclusive=True):
+            data = self._read()
+            existing = data["evidences"].get(evidence_id)
+            owner = (existing.get("case_id") or "case01") if existing else None
+            if owner is not None and owner != record["case_id"]:
+                raise EvidenceError(
+                    f"evidence is already registered to case {owner}",
+                    code="evidence_case_conflict",
+                )
             data["evidences"][evidence_id] = record
             data["version"] = REGISTRY_SCHEMA_VERSION
             self._write(data)
@@ -690,10 +707,12 @@ class EvidenceService:
         filesystem: FilesystemService,
         settings: Settings,
         logger: logging.Logger | None = None,
+        cases=None,
     ) -> None:
         self.policy = policy
         self.runner = runner
         self.registry = registry
+        self.cases = cases
         self.provider = provider
         self.filesystem = filesystem
         self.settings = settings
@@ -707,6 +726,291 @@ class EvidenceService:
             return getter(tool)
         except Exception:
             return None
+
+    def _collect_tool_versions(self) -> dict[str, str | None]:
+        tools = (
+            "mmls", "fsstat", "fls", "istat", "icat", "img_stat",
+            "ewfinfo", "ewfmount", "file", "exiftool",
+        )
+        getter = getattr(self.runner, "version", None)
+        versions: dict[str, str | None] = {}
+        for tool in tools:
+            value = None
+            try:
+                if tool == "exiftool":
+                    result = self.runner.run(
+                        ["exiftool", "-ver"], timeout=10.0, audit=False
+                    )
+                    if result.ok:
+                        line = (result.stdout or result.stderr or "").strip().splitlines()
+                        value = line[0][:120] if line else None
+                elif getter is not None:
+                    value = getter(tool)
+            except Exception:
+                value = None
+            versions[tool] = str(value) if value is not None else None
+        return versions
+
+    def _verify_source_container(self, record: EvidenceRecord, source: Path) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "level": "source_container",
+            "status": "error",
+            "expected_sha256": record.source_sha256,
+            "actual_sha256": None,
+            "size_matches": None,
+            "mtime_matches": None,
+            "warnings": [],
+        }
+        try:
+            st = source.stat()
+        except OSError as exc:
+            result["error"] = f"cannot stat source: {exc}"
+            return result
+        result["size_matches"] = st.st_size == record.source_size
+        result["mtime_matches"] = st.st_mtime_ns == record.source_mtime_ns
+        if not result["size_matches"] or not result["mtime_matches"]:
+            result["warnings"].append(
+                "source size or mtime differs from the registration pin"
+            )
+        if record.extension == ".ad1":
+            try:
+                from .backends import ad1_segments, segment_manifest
+
+                segments = ad1_segments(source, self.policy.allowed_roots)
+                manifest = segment_manifest(segments)
+                aggregate = hashlib.sha256(
+                    json.dumps(
+                        manifest, sort_keys=True, separators=(",", ":")
+                    ).encode()
+                ).hexdigest()
+                stored = record.exposure_details.get("segments") or []
+                segments_match = len(stored) == len(manifest) and all(
+                    str(a.get("path")) == str(b.get("path"))
+                    and int(a.get("size", -1)) == int(b.get("size", -2))
+                    and int(a.get("mtime_ns", -1)) == int(b.get("mtime_ns", -2))
+                    and str(a.get("sha256")) == str(b.get("sha256"))
+                    for a, b in zip(stored, manifest)
+                )
+                result["actual_sha256"] = aggregate
+                result["segments"] = len(manifest)
+                result["segments_match"] = segments_match
+                if aggregate == record.source_sha256 and segments_match:
+                    result["status"] = "verified"
+                else:
+                    result["status"] = "mismatch"
+            except Exception as exc:
+                result["error"] = str(exc)[:300]
+            return result
+        try:
+            actual, hashed_size = sha256_file(source, self.settings.hash_timeout)
+        except HashTimeout as exc:
+            result["error"] = str(exc)
+            return result
+        except OSError as exc:
+            result["error"] = f"cannot hash source: {exc}"
+            return result
+        result["actual_sha256"] = actual
+        if hashed_size != st.st_size:
+            result["warnings"].append(
+                "source size changed while hashing; verification is invalid"
+            )
+            result["status"] = "error"
+        elif actual == record.source_sha256 and result["size_matches"] and result["mtime_matches"]:
+            result["status"] = "verified"
+        else:
+            result["status"] = "mismatch"
+        return result
+
+    def _verify_exposure(self, record: EvidenceRecord) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "level": "raw_exposure",
+            "status": "error",
+            "mode": record.exposure_mode,
+            "warnings": [],
+        }
+        try:
+            exposure = self.ensure_image(record)
+            st = exposure.stat()
+            result.update(
+                path=str(exposure),
+                readable=os.access(exposure, os.R_OK),
+                read_only=not _has_write_bits(st.st_mode),
+                size=st.st_size,
+                size_matches=(st.st_size == record.media_size),
+            )
+            if record.exposure_mode in {"explicit", "managed"}:
+                warnings, details = self.provider.verify_exposure(
+                    exposure, record.media_size, record.evidence_id
+                )
+                result["warnings"].extend(warnings)
+                result["verification_details"] = details
+                result["status"] = "verified"
+            else:
+                if _has_write_bits(st.st_mode):
+                    result["warnings"].append(
+                        "raw/img source has write permission bits; the application only reads it"
+                    )
+                if not result["readable"] or not result["size_matches"]:
+                    result["status"] = "error"
+                else:
+                    result["status"] = "verified"
+        except (DFIRError, OSError) as exc:
+            result["error"] = str(exc)[:500]
+        return result
+
+    def _verify_media_integrity(self, record: EvidenceRecord, source: Path) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "level": "media_integrity",
+            "status": "not_applicable",
+            "method": "ewfverify",
+            "warnings": [],
+            "expected_md5": record.md5,
+            "expected_sha1": record.sha1,
+            "calculated_md5": None,
+            "calculated_sha1": None,
+        }
+        if record.extension != ".e01":
+            result["note"] = "media hash verification applies only to EWF E01 evidence"
+            return result
+        enabled = bool(getattr(self.settings, "ewfverify_enabled", False))
+        if not enabled:
+            result["status"] = "not_run"
+            result["note"] = (
+                "optional EWF full verification is disabled; set "
+                "DFIR_ENABLE_EWFVERIFY=1 to run ewfverify (slow full read)"
+            )
+            return result
+        command = list(getattr(self.settings, "ewfverify_command", ("ewfverify",)))
+        if not command or not shutil.which(command[0]):
+            result["status"] = "unavailable"
+            result["note"] = "ewfverify binary is not installed"
+            return result
+        timeout = float(getattr(self.settings, "ewfverify_timeout", 7200.0))
+        try:
+            verification = self.runner.run(
+                [*command, "-q", "-d", "sha1", str(source)],
+                timeout=timeout,
+                evidence_id=record.evidence_id,
+            )
+        except (OSError, ValueError) as exc:
+            result["status"] = "error"
+            result["error"] = str(exc)[:300]
+            return result
+        result["exit_code"] = verification.exit_code
+        result["duration_ms"] = round(verification.duration_ms, 1)
+        if verification.timed_out:
+            result["status"] = "failed"
+            result["error"] = "ewfverify timed out"
+            return result
+        output = verification.stdout or verification.stderr or ""
+        hashes = {
+            kind.upper(): value.lower()
+            for kind, value in re.findall(
+                r"(MD5|SHA1)\s+hash\s+calculated\s+over\s+data\s*:\s*([0-9a-fA-F]+)",
+                output,
+                re.IGNORECASE,
+            )
+        }
+        result["calculated_md5"] = hashes.get("MD5")
+        result["calculated_sha1"] = hashes.get("SHA1")
+        if not verification.ok:
+            result["status"] = "failed"
+            result["error"] = (verification.stderr or "ewfverify failed")[:300]
+            return result
+        mismatches = []
+        if record.md5 and hashes.get("MD5") and record.md5.lower() != hashes["MD5"]:
+            mismatches.append("md5")
+        if record.sha1 and hashes.get("SHA1") and record.sha1.lower() != hashes["SHA1"]:
+            mismatches.append("sha1")
+        if mismatches:
+            result["status"] = "mismatch"
+            result["mismatched_digests"] = mismatches
+            return result
+        if (record.md5 and hashes.get("MD5") == record.md5.lower()) or (
+            record.sha1 and hashes.get("SHA1") == record.sha1.lower()
+        ):
+            result["status"] = "verified"
+        elif hashes.get("MD5") or hashes.get("SHA1"):
+            result["status"] = "completed_uncompared"
+            result["note"] = (
+                "ewfverify completed and calculated digests, but no expected "
+                "container digest was recorded for comparison"
+            )
+        else:
+            result["status"] = "completed_no_digest"
+            result["warnings"].append("ewfverify output did not contain parsed digests")
+        return result
+
+    def verify(self, evidence_id: str) -> dict[str, Any]:
+        """Verify source container, raw exposure and (optional) EWF media hash.
+
+        Never claims the E01 media was verified based only on the container
+        SHA-256. Media verification is a separate opt-in ewfverify result.
+        """
+        record = self.get(evidence_id)
+        source = self.policy.validate_evidence_path(record.resolved_source_path)
+        source_result = self._verify_source_container(record, source)
+        exposure_result = self._verify_exposure(record)
+        media_result = self._verify_media_integrity(record, source)
+        current_versions = self._collect_tool_versions()
+        warnings: list[str] = []
+        warnings.extend(source_result.get("warnings") or [])
+        warnings.extend(exposure_result.get("warnings") or [])
+        warnings.extend(media_result.get("warnings") or [])
+        if record.tool_versions and current_versions != record.tool_versions:
+            changed = sorted(
+                tool
+                for tool in set(record.tool_versions) | set(current_versions)
+                if record.tool_versions.get(tool) != current_versions.get(tool)
+            )
+            warnings.append(
+                "tool versions changed since registration: " + ", ".join(changed)
+            )
+        if source_result["status"] != "verified" or exposure_result["status"] != "verified":
+            overall = "failed"
+        elif media_result["status"] == "verified":
+            overall = "fully_verified"
+        elif media_result["status"] in {"mismatch", "failed", "error"}:
+            overall = "failed"
+        else:
+            overall = "source_and_exposure_verified"
+        verification = {
+            "verified_at": utc_now_iso(),
+            "overall_status": overall,
+            "media_integrity_claimed": media_result["status"] == "verified",
+            "levels": {
+                "source_container": source_result,
+                "raw_exposure": exposure_result,
+                "media_integrity": media_result,
+            },
+            "tool_versions": current_versions,
+            "warnings": list(dict.fromkeys(warnings)),
+            "trust": TRUST_LABEL,
+        }
+        record.last_verification = verification
+        record.tool_versions = current_versions
+        try:
+            self.registry.upsert(record.to_dict())
+        except Exception:  # noqa: BLE001 - verification result still returned
+            self._logger.warning("could not persist verification result for %s", evidence_id)
+        try:
+            audit_logger = getattr(self.runner, "audit_logger", None)
+            if audit_logger is not None:
+                audit_logger.event(
+                    "evidence_verify",
+                    evidence_id=evidence_id,
+                    request_id=get_correlation_id(),
+                    details={
+                        "overall_status": overall,
+                        "source_status": source_result["status"],
+                        "exposure_status": exposure_result["status"],
+                        "media_status": media_result["status"],
+                        "media_verified": media_result["status"] == "verified",
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            self._logger.warning("could not audit verification for %s", evidence_id)
+        return {"trust": TRUST_LABEL, "evidence_id": evidence_id, "verification": verification}
 
     def _source_sha256(self, source: Path) -> str:
         try:
@@ -740,8 +1044,16 @@ class EvidenceService:
             )
         return digest
 
-    def register(self, path: str, *, case_id: str = "case01") -> EvidenceRecord:
+    def register(
+        self,
+        path: str,
+        *,
+        case_id: str = "case01",
+        evidence_kind: str = "auto",
+    ) -> EvidenceRecord:
         case_id = self.policy.validate_case_id(case_id)
+        if self.cases is not None:
+            self.cases.require_writable(case_id)
         source = self.policy.validate_evidence_path(path)
         evidence_id = make_evidence_id(source)
         try:
@@ -756,8 +1068,110 @@ class EvidenceService:
         source_sha256 = self._source_sha256(source)
         extension = source.suffix.lower()
         warnings: list[str] = []
+        requested_kind = str(evidence_kind or "auto").strip().lower()
+        if requested_kind not in {"auto", "disk", "memory"}:
+            raise EvidenceError(
+                "evidence_kind must be one of: auto, disk, memory",
+                code="invalid_evidence_kind",
+            )
+        from .policy import EVIDENCE_EXTENSIONS, MEMORY_EXTENSIONS
+        from .memory.detector import classify_medium, read_header
 
-        if extension == ".ad1":
+        resolved_kind = "disk"
+        if requested_kind == "memory":
+            if extension not in MEMORY_EXTENSIONS:
+                raise EvidenceError(
+                    f"memory evidence requires a supported memory dump extension: {sorted(MEMORY_EXTENSIONS)}",
+                    code="memory_extension_unsupported",
+                    details={"extension": extension},
+                )
+            resolved_kind = "memory"
+        elif requested_kind == "disk":
+            if extension not in EVIDENCE_EXTENSIONS:
+                raise EvidenceError(
+                    "disk evidence requires a disk image extension (.e01, .raw, .img, .ad1)",
+                    code="disk_extension_unsupported",
+                    details={"extension": extension},
+                )
+            resolved_kind = "disk"
+        else:
+            header = read_header(source)
+            medium = classify_medium(header, extension)
+            if extension in {".e01", ".ad1"}:
+                resolved_kind = "disk"
+            elif medium == "network_capture":
+                raise EvidenceError(
+                    "network captures are handled as case files (PCAP analysis), "
+                    "not registered as disk or memory evidence",
+                    code="network_capture_not_evidence",
+                    details={"extension": extension},
+                )
+            elif medium == "memory_dump":
+                resolved_kind = "memory"
+            elif extension in {".raw", ".img"}:
+                # Backward compatibility: raw/img remain disk images by default.
+                # A raw memory dump must be registered with evidence_kind='memory'.
+                resolved_kind = "disk"
+            elif extension in MEMORY_EXTENSIONS:
+                raise EvidenceError(
+                    "memory dump type is ambiguous: no recognized memory image "
+                    "signature was found; select evidence kind 'memory' explicitly "
+                    "if this is a raw memory dump",
+                    code="memory_type_ambiguous",
+                    details={"extension": extension, "magic_hex": header[:16].hex()},
+                )
+            else:
+                resolved_kind = "disk"
+
+        if resolved_kind == "memory":
+            from .memory.detector import inspect_memory_image
+
+            info = inspect_memory_image(
+                source, explicit_kind=(requested_kind == "memory")
+            )
+            warnings.extend(info.warnings)
+            if _has_write_bits(source_stat.st_mode):
+                warnings.append(
+                    "memory evidence has write permission bits; the application only reads it"
+                )
+            media_size = source_size
+            sector_size = 0
+            raw_exposure_path = str(source)
+            exposure_mode = "direct"
+            exposure_verified_at = utc_now_iso()
+            exposure_details = {
+                "path": str(source),
+                "size": source_size,
+                "mode": oct(stat_module.S_IMODE(source_stat.st_mode)),
+                "read_only": not _has_write_bits(source_stat.st_mode),
+                "source": "memory_direct",
+            }
+            record_format = "memory"
+            md5 = None
+            sha1 = None
+            ewfinfo_version = None
+            ewfinfo_duration_ms = 0.0
+            ewfinfo_command = {}
+            layout = Layout(
+                scope="memory",
+                filesystem=info.format,
+                offset_sectors=0,
+                method="memory_detector",
+                details={
+                    "evidence_kind": "memory",
+                    "memory_format": info.format,
+                    "format_label": info.format_label,
+                    "magic_hex": info.magic_hex,
+                    "os_hint": info.os_hint,
+                    "confidence": info.confidence,
+                    "supported": info.supported,
+                    "requires_explicit_kind": info.requires_explicit_kind,
+                    "extension": info.extension,
+                },
+                warnings=list(info.warnings),
+            )
+            status = "ready" if info.supported else "memory_format_unsupported"
+        elif extension == ".ad1":
             from .backends import AD1EvidenceBackend, ad1_open, ad1_segments, segment_manifest
 
             segments = ad1_segments(source, self.policy.allowed_roots)
@@ -866,7 +1280,7 @@ class EvidenceService:
                     "only reads it"
                 )
 
-        if extension != ".ad1":
+        if resolved_kind != "memory" and extension != ".ad1":
             try:
                 layout = detect_layout(
                     self.runner, Path(raw_exposure_path), evidence_id=evidence_id
@@ -909,6 +1323,7 @@ class EvidenceService:
                 },
             )
 
+        tool_versions = self._collect_tool_versions()
         record = EvidenceRecord(
             evidence_id=evidence_id,
             resolved_source_path=str(source),
@@ -934,8 +1349,13 @@ class EvidenceService:
             status=status,
             case_id=case_id,
             warnings=list(dict.fromkeys(warnings)),
+            tool_versions=tool_versions,
+            last_verification=None,
+            evidence_kind=resolved_kind,
         )
-        self.registry.upsert(record.to_dict())
+        if self.cases is not None:
+            self.cases.require_writable(case_id)
+        self.registry.register(record.to_dict())
         self._logger.info(
             "registered evidence id=%s source=%s exposure_mode=%s exposure=%s "
             "status=%s layout=%s offset=%s",
@@ -1156,4 +1576,5 @@ class EvidenceService:
                 "mtime_ns": record.source_mtime_ns,
             },
             "exposure": exposure_info,
+            "verification": record.last_verification,
         }

@@ -171,7 +171,7 @@ def test_preview_panel_renders_sqlite_schema(env):
     body = client.get(
         f"/evidence/{EVIDENCE}/entries/{db}/preview/panel"
     ).text
-    assert "Show rows" in body
+    assert "Hiện dòng" in body
     assert "urls" in body
     assert "mode=ro&amp;immutable=1" in body
 

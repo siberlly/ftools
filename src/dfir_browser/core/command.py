@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,11 +30,12 @@ class CommandResult:
     stderr_bytes_seen: int | None = None
     output_bytes: int | None = None
     request_id: str | None = None
+    cancelled: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and not self.timed_out
+        return self.exit_code == 0 and not self.timed_out and not self.cancelled
 
     @property
     def command_name(self) -> str:
@@ -46,6 +48,7 @@ class CommandResult:
             "exit_code": self.exit_code,
             "duration_ms": round(self.duration_ms, 3),
             "timed_out": self.timed_out,
+            "cancelled": self.cancelled,
             "stdout_truncated": self.stdout_truncated,
             "stderr_truncated": self.stderr_truncated,
             "bytes_seen": {
@@ -265,15 +268,31 @@ class CommandRunner:
             request_id=result.request_id,
         )
 
-    def _run_captured(
+    def _run_captured_streaming(
         self,
         argv: list[str],
         timeout: float,
         cwd: Path | str | None,
         env: dict[str, str],
-        max_output_bytes: int | None = None,
+        max_output_bytes: int | None,
+        cancel_event: threading.Event | None,
+        progress_callback,
+        on_process_start=None,
     ) -> CommandResult:
         start = time.monotonic()
+        if cancel_event is not None and cancel_event.is_set():
+            return CommandResult(
+                argv=list(argv),
+                stdout="",
+                stderr="command cancelled before start",
+                exit_code=None,
+                duration_ms=0.0,
+                cancelled=True,
+                stdout_bytes_seen=0,
+                stderr_bytes_seen=0,
+                output_bytes=0,
+            )
+        cap = self.max_output_bytes if max_output_bytes is None else int(max_output_bytes)
         try:
             process = subprocess.Popen(
                 argv,
@@ -292,30 +311,101 @@ class CommandRunner:
                 stderr_bytes_seen=0,
                 output_bytes=0,
             )
-
-        timed_out = False
-        try:
-            stdout_raw, stderr_raw = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            self._terminate_process_group(process)
+        if on_process_start is not None:
             try:
-                stdout_raw, stderr_raw = process.communicate(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                process.kill()
+                on_process_start(process.pid)
+            except Exception:  # noqa: BLE001 - callback must not break the run
+                pass
+        timed_out = False
+        cancelled = False
+        stop_watch = threading.Event()
+        buffers = {"stdout": bytearray(), "stderr": bytearray()}
+        totals = {"stdout": 0, "stderr": 0}
+        truncated = {"stdout": False, "stderr": False}
+        def _read_stream(stream, name: str) -> None:
+            try:
+                while True:
+                    chunk = os.read(stream.fileno(), 8192)
+                    if not chunk:
+                        break
+                    totals[name] += len(chunk)
+                    if len(buffers[name]) < cap:
+                        room = cap - len(buffers[name])
+                        buffers[name].extend(chunk[:room])
+                        if len(chunk) > room:
+                            truncated[name] = True
+                    else:
+                        truncated[name] = True
+                    if progress_callback is not None:
+                        try:
+                            progress_callback(name, chunk.decode("utf-8", "replace"))
+                        except Exception:  # noqa: BLE001 - progress is best effort
+                            pass
+            except OSError:
+                pass
+            finally:
                 try:
-                    stdout_raw, stderr_raw = process.communicate(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    stdout_raw = exc.stdout or b""
-                    stderr_raw = exc.stderr or b""
+                    stream.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
+        readers = [
+            threading.Thread(target=_read_stream, args=(process.stdout, "stdout"), daemon=True),
+            threading.Thread(target=_read_stream, args=(process.stderr, "stderr"), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
+
+        def _watch_cancel() -> None:
+            nonlocal cancelled
+            assert cancel_event is not None
+            while not stop_watch.wait(0.1):
+                if cancel_event.is_set():
+                    cancelled = True
+                    self._terminate_process_group(process)
+                    return
+
+        watcher: threading.Thread | None = None
+        if cancel_event is not None:
+            watcher = threading.Thread(
+                target=_watch_cancel,
+                name="dfir-command-cancel",
+                daemon=True,
+            )
+            watcher.start()
+        try:
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                self._terminate_process_group(process)
+                try:
+                    process.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    try:
+                        process.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+        finally:
+            stop_watch.set()
+            if watcher is not None:
+                watcher.join(timeout=1.0)
+            for reader in readers:
+                reader.join(timeout=2.0)
+        if process.poll() is None:
+            try:
+                process.kill()
+                process.wait(timeout=2.0)
+            except Exception:  # noqa: BLE001
+                pass
         duration_ms = (time.monotonic() - start) * 1000.0
-        stdout, out_truncated, out_total = self._decode(
-            stdout_raw, max_output_bytes
-        )
-        stderr, err_truncated, err_total = self._decode(
-            stderr_raw, max_output_bytes
-        )
+        stdout = bytes(buffers["stdout"]).decode("utf-8", "replace")
+        stderr = bytes(buffers["stderr"]).decode("utf-8", "replace")
+        if cancelled:
+            timed_out = False
+            message = "command cancelled"
+            stderr = f"{message}\n{stderr}".strip() if stderr else message
         if timed_out:
             message = f"command timed out after {timeout:g}s"
             stderr = f"{message}\n{stderr}".strip() if stderr else message
@@ -326,6 +416,137 @@ class CommandRunner:
             exit_code=process.returncode,
             duration_ms=duration_ms,
             timed_out=timed_out,
+            cancelled=cancelled,
+            stdout_truncated=truncated["stdout"],
+            stderr_truncated=truncated["stderr"],
+            stdout_bytes_seen=totals["stdout"],
+            stderr_bytes_seen=totals["stderr"],
+            output_bytes=totals["stdout"],
+        )
+
+    def _run_captured(
+        self,
+        argv: list[str],
+        timeout: float,
+        cwd: Path | str | None,
+        env: dict[str, str],
+        max_output_bytes: int | None = None,
+        cancel_event: threading.Event | None = None,
+        on_process_start=None,
+        progress_callback=None,
+    ) -> CommandResult:
+        if progress_callback is not None:
+            result = self._run_captured_streaming(
+                argv,
+                timeout,
+                cwd,
+                env,
+                max_output_bytes,
+                cancel_event,
+                progress_callback,
+                on_process_start,
+            )
+            return result
+        start = time.monotonic()
+        if cancel_event is not None and cancel_event.is_set():
+            return CommandResult(
+                argv=list(argv),
+                stdout="",
+                stderr="command cancelled before start",
+                exit_code=None,
+                duration_ms=0.0,
+                cancelled=True,
+                stdout_bytes_seen=0,
+                stderr_bytes_seen=0,
+                output_bytes=0,
+            )
+        try:
+            process = subprocess.Popen(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                **self._popen_kwargs(cwd, env),
+            )
+        except OSError as exc:
+            return CommandResult(
+                argv=list(argv),
+                stdout="",
+                stderr=f"failed to execute {argv[0]}: {exc}",
+                exit_code=None,
+                duration_ms=(time.monotonic() - start) * 1000.0,
+                stdout_bytes_seen=0,
+                stderr_bytes_seen=0,
+                output_bytes=0,
+            )
+        if on_process_start is not None:
+            try:
+                on_process_start(process.pid)
+            except Exception:  # noqa: BLE001 - callback must not break the run
+                pass
+
+        timed_out = False
+        cancelled = False
+        stop_watch = threading.Event()
+
+        def _watch_cancel() -> None:
+            nonlocal cancelled
+            assert cancel_event is not None
+            while not stop_watch.wait(0.1):
+                if cancel_event.is_set():
+                    cancelled = True
+                    self._terminate_process_group(process)
+                    return
+
+        watcher: threading.Thread | None = None
+        if cancel_event is not None:
+            watcher = threading.Thread(
+                target=_watch_cancel,
+                name="dfir-command-cancel",
+                daemon=True,
+            )
+            watcher.start()
+        try:
+            try:
+                stdout_raw, stderr_raw = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                timed_out = True
+                self._terminate_process_group(process)
+                try:
+                    stdout_raw, stderr_raw = process.communicate(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    try:
+                        stdout_raw, stderr_raw = process.communicate(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        stdout_raw = exc.stdout or b""
+                        stderr_raw = exc.stderr or b""
+        finally:
+            stop_watch.set()
+            if watcher is not None:
+                watcher.join(timeout=1.0)
+
+        duration_ms = (time.monotonic() - start) * 1000.0
+        stdout, out_truncated, out_total = self._decode(
+            stdout_raw, max_output_bytes
+        )
+        stderr, err_truncated, err_total = self._decode(
+            stderr_raw, max_output_bytes
+        )
+        if cancelled:
+            timed_out = False
+            message = "command cancelled"
+            stderr = f"{message}\n{stderr}".strip() if stderr else message
+        if timed_out:
+            message = f"command timed out after {timeout:g}s"
+            stderr = f"{message}\n{stderr}".strip() if stderr else message
+        return CommandResult(
+            argv=list(argv),
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=process.returncode,
+            duration_ms=duration_ms,
+            timed_out=timed_out,
+            cancelled=cancelled,
             stdout_truncated=out_truncated,
             stderr_truncated=err_truncated,
             stdout_bytes_seen=out_total,
@@ -414,6 +635,9 @@ class CommandRunner:
         evidence_id: str | None = None,
         audit: bool = True,
         max_output_bytes: int | None = None,
+        cancel_event: threading.Event | None = None,
+        on_process_start=None,
+        progress_callback=None,
     ) -> CommandResult:
         validated = self._validate_argv(argv)
         effective_timeout = self.timeout if timeout is None else float(timeout)
@@ -433,6 +657,9 @@ class CommandRunner:
                 cwd,
                 child_env,
                 max_output_bytes=max_output_bytes,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+                progress_callback=progress_callback,
             )
         else:
             result = self._run_streaming(

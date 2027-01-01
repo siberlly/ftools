@@ -140,8 +140,8 @@ def test_panel_escapes_evidence_html(env):
     assert "<script>alert('xss')</script>" not in body
     assert "&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;" in body
     assert "data-preview-content" in body
-    assert "Copy all" in body
-    assert "Copy selected text" in body
+    assert "Sao chép tất cả" in body
+    assert "Sao chép văn bản đã chọn" in body
 
 
 def test_panel_hosts_shows_search_and_line_numbers(env):
@@ -164,7 +164,7 @@ def test_panel_truncated_state(env):
     body = client.get(
         f"/evidence/{EVIDENCE}/entries/{big}/preview/panel?limit=1024"
     ).text
-    assert "Preview truncated" in body
+    assert "Xem trước bị cắt" in body
     assert "truncated" in body
     assert 'data-preview-goto="1024"' in body
 
@@ -176,8 +176,8 @@ def test_panel_registry_shows_open_in_explorer(env):
     body = client.get(
         f"/evidence/{EVIDENCE}/entries/{amcache}/preview/panel"
     ).text
-    assert "Windows Registry Hive" in body
-    assert "Open in Registry Explorer" in body
+    assert "Hive Registry Windows" in body
+    assert "Mở trong Registry Explorer" in body
     assert f'data-open-registry-hive="{hive_id}"' in body
     assert "regf" in body
 
@@ -188,9 +188,9 @@ def test_panel_registry_not_indexed_offers_parse(env):
     body = client.get(
         f"/evidence/{EVIDENCE}/entries/{amcache}/preview/panel"
     ).text
-    assert "Parse hive" in body
+    assert "Phân tích hive" in body
     assert f"/evidence/{EVIDENCE}/registry/{amcache}/index" in body
-    assert "Open in Registry Explorer" in body
+    assert "Mở trong Registry Explorer" in body
     assert 'data-open-registry-tab=' in body
 
 
@@ -200,7 +200,7 @@ def test_panel_error_state(env):
         f"/evidence/{EVIDENCE}/entries/{entry_id(services, DIR_PATH)}/preview/panel"
     )
     assert response.status_code == 200
-    assert "extraction failed" in response.text
+    assert "trích xuất thất bại" in response.text
     assert "preview_directory_rejected" in response.text
 
 
@@ -293,9 +293,9 @@ def test_preview_panel_offers_larger_pages_and_download(env):
     body = client.get(
         f"/evidence/{EVIDENCE}/entries/{big}/preview/panel?limit=1024"
     ).text
-    assert "Load 256 KiB" in body
-    assert "Load 1 MiB" in body
-    assert "Download full copy" in body
+    assert "Tải 256 KiB" in body
+    assert "Tải 1 MiB" in body
+    assert "Tải xuống bản sao đầy đủ" in body
     assert "/download" in body
 
 

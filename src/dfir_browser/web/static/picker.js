@@ -18,7 +18,7 @@
     box.textContent = "";
     var note = document.createElement("p");
     note.className = "muted small-note";
-    note.textContent = "Loading folders…";
+    note.textContent = "Đang tải thư mục…";
     box.appendChild(note);
     fetch(url, { headers: { Accept: "text/html" }, credentials: "same-origin" })
       .then(function (response) {
@@ -35,7 +35,7 @@
         box.textContent = "";
         var box2 = document.createElement("p");
         box2.className = "badge deleted";
-        box2.textContent = "Could not load folders: " + err.message;
+        box2.textContent = "Không thể tải thư mục: " + err.message;
         box.appendChild(box2);
       });
   }

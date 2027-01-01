@@ -19,6 +19,7 @@ from ..config import Settings
 from ..errors import DFIRError
 from ..filesystem import FilesystemService
 from ..index_store import IndexStore
+from ..job_locks import JobLocks, recover_inactive_jobs
 from ..indexer import FilesystemIndexer
 from .backends import backend_for, normalize_url
 from .correlation import correlate
@@ -99,7 +100,13 @@ class BrowserArtifactService:
             thread_name_prefix="dfir-browser",
         )
         self.store.ensure_schema()
-        interrupted = self.store.recover_interrupted()
+        self.job_locks = JobLocks(settings.var_dir, "browser_artifacts")
+        interrupted = recover_inactive_jobs(
+            self.store.list_active_artifacts(),
+            self.job_locks,
+            self.store.mark_interrupted_artifact,
+            "process restarted before the browser index finished",
+        )
         if interrupted:
             logger.warning(
                 "marked %s browser artifact(s) interrupted after restart",
@@ -410,7 +417,7 @@ class BrowserArtifactService:
             and existing.status in {"ready", "partial"}
             and existing.schema_version == BROWSER_SCHEMA_VERSION
             and existing.parser_version == self.settings.browser_parser_version
-            and self._cached_copy_valid(existing)
+            and self._cached_copy_valid(existing, entry)
         ):
             return {
                 "started": False,
@@ -421,13 +428,31 @@ class BrowserArtifactService:
         limit = max(1, int(self.settings.browser_max_concurrent_jobs)) + max(
             0, int(self.settings.browser_max_queued_jobs)
         )
-        active = self._active_jobs()
-        if active >= limit:
-            raise BrowserArtifactRejected(
-                "too many browser index jobs are queued or running",
-                code="browser_queue_full",
-                details={"limit": limit},
-            )
+        with self._lock:
+            running_future = self._futures.get(artifact_id)
+            if running_future is not None and not running_future.done():
+                return {
+                    "started": False,
+                    "cached": False,
+                    "artifact": existing.to_dict() if existing is not None else None,
+                    "note": "browser index already running in this process",
+                }
+            lock_fd = self.job_locks.try_acquire(artifact_id)
+            if lock_fd is None:
+                return {
+                    "started": False,
+                    "cached": False,
+                    "artifact": existing.to_dict() if existing is not None else None,
+                    "note": "browser index is already running in another process",
+                }
+            active = self._active_jobs()
+            if active >= limit:
+                self.job_locks.release(lock_fd)
+                raise BrowserArtifactRejected(
+                    "too many browser index jobs are queued or running",
+                    code="browser_queue_full",
+                    details={"limit": limit},
+                )
         sidecars = self._resolve_sidecars(record, entry) if recover_sidecars else []
         artifact = SourceArtifact(
             artifact_id=artifact_id,
@@ -455,19 +480,25 @@ class BrowserArtifactService:
         )
         if existing is not None:
             artifact.created_at = existing.created_at
-        self.store.upsert_artifact(artifact)
-        with self._lock:
-            future = self._executor.submit(
-                self._run_index,
-                artifact_id,
-                record.evidence_id,
-                entry.id,
-                recover_sidecars,
-            )
-            self._futures[artifact_id] = future
-            future.add_done_callback(
-                lambda _f, key=artifact_id: self._forget(key)
-            )
+        try:
+            self.store.upsert_artifact(artifact)
+            with self._lock:
+                future = self._executor.submit(
+                    self._run_index,
+                    artifact_id,
+                    record.evidence_id,
+                    entry.id,
+                    recover_sidecars,
+                )
+                self._futures[artifact_id] = future
+                future.add_done_callback(
+                    lambda _f, key=artifact_id, fd=lock_fd: self._finish_job(
+                        key, fd
+                    )
+                )
+        except Exception:
+            self.job_locks.release(lock_fd)
+            raise
         self.audit.event(
             "browser_index_start",
             evidence_id=record.evidence_id,
@@ -502,6 +533,51 @@ class BrowserArtifactService:
         with self._lock:
             self._futures.pop(artifact_id, None)
 
+    def _finish_job(self, artifact_id: str, lock_fd: int) -> None:
+        self._forget(artifact_id)
+        self.job_locks.release(lock_fd)
+
+    def artifact_tab_state(self, evidence_id: str, artifact_id: str) -> dict[str, Any]:
+        artifact = self.store.get_artifact(artifact_id)
+        if artifact.evidence_id != evidence_id:
+            raise BrowserArtifactRejected(
+                "browser artifact does not belong to this evidence",
+                code="browser_evidence_mismatch",
+            )
+        counts = self.store.artifact_tab_counts(evidence_id, artifact_id)
+        supported = backend_for(artifact.artifact_type).supported
+        if artifact.artifact_type == "webcache":
+            supported = supported and self._webcache_available()
+        states: dict[str, str] = {}
+        for tab in ("downloads", "history", "cache", "profiles"):
+            if counts.get(tab, 0) > 0:
+                states[tab] = "populated"
+            elif not supported and tab in {"downloads", "history", "cache"}:
+                states[tab] = "not_supported"
+            elif artifact.status == "failed":
+                states[tab] = "parse_failed"
+            else:
+                states[tab] = "empty"
+        # Downloads is the primary view where available; otherwise open the
+        # first populated tab (for example Firefox places.sqlite has history,
+        # not downloads).
+        default_tab = "downloads"
+        for tab in ("downloads", "history", "cache", "profiles"):
+            if counts.get(tab, 0) > 0:
+                default_tab = tab
+                break
+        return {
+            "counts": counts,
+            "tab_states": states,
+            "default_tab": default_tab,
+            "downloads_supported": artifact.artifact_type != "firefox_places" and supported,
+            "firefox_downloads_note": (
+                "Firefox places.sqlite chứa lịch sử; tải xuống của Firefox chưa được "
+                "hỗ trợ vì FirefoxDownloadsBackend chưa được đăng ký."
+                if artifact.artifact_type == "firefox_places" else ""
+            ),
+        }
+
     def status(self, artifact_id: str) -> dict[str, Any]:
         artifact = self.store.get_artifact(artifact_id)
         data = artifact.to_dict()
@@ -524,9 +600,16 @@ class BrowserArtifactService:
             finish = finish.replace(tzinfo=timezone.utc)
         return round((finish - start).total_seconds(), 2)
 
-    def _cached_copy_valid(self, artifact: SourceArtifact) -> bool:
+    def _cached_copy_valid(self, artifact: SourceArtifact, entry=None) -> bool:
         if not artifact.extract_relpath:
             return False
+        if entry is not None:
+            if (
+                artifact.evidence_id != entry.evidence_id
+                or artifact.evidence_path != entry.full_path
+                or (artifact.inode is not None and artifact.inode != entry.inode)
+            ):
+                return False
         try:
             path = self._validate_extracted(
                 str(self.settings.var_dir / artifact.extract_relpath),

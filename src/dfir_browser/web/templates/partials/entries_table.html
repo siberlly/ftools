@@ -2,19 +2,18 @@
   <div class="result-head">
     {% if mode == "all" %}<h2>{{ title }}</h2>{% endif %}
     <span class="muted">
-      {{ result.total }} matching entries &middot; page {{ result.page }} of {{ result.pages or 1 }}
+      {{ result.total }} mục khớp &middot; trang {{ result.page }}/{{ result.pages or 1 }}
     </span>
   </div>
 
   {% if result.warning %}
   <div class="alert warn">
-    <strong>Index warning.</strong> {{ result.warning }}
+    <strong>Cảnh báo index.</strong> {{ result.warning }}
   </div>
   {% endif %}
   {% if not result.complete %}
   <div class="alert error">
-    <strong>INCOMPLETE INDEX.</strong> Results may be missing entries. Use the
-    Filesystem index card above to rebuild.
+    <strong>INDEX CHƯA ĐẦY ĐỦ.</strong> Kết quả có thể thiếu mục. Dùng thẻ index hệ thống tệp ở trên để rebuild.
   </div>
   {% endif %}
 
@@ -25,28 +24,28 @@
         <tr>
           <th>
             {% set path_url = result.sort_urls.get("path") %}
-            {% if path_url %}<a href="#" hx-get="{{ path_url }}" hx-target="#tab-content" hx-swap="innerHTML">Full path{% if result.sort == "path" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Full path{% endif %}
+            {% if path_url %}<a href="#" hx-get="{{ path_url }}" hx-target="#tab-content" hx-swap="innerHTML">Đường dẫn đầy đủ{% if result.sort == "path" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Đường dẫn đầy đủ{% endif %}
           </th>
           <th>
             {% set name_url = result.sort_urls.get("basename") %}
-            {% if name_url %}<a href="#" hx-get="{{ name_url }}" hx-target="#tab-content" hx-swap="innerHTML">Name{% if result.sort == "basename" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Name{% endif %}
+            {% if name_url %}<a href="#" hx-get="{{ name_url }}" hx-target="#tab-content" hx-swap="innerHTML">Tên{% if result.sort == "basename" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Tên{% endif %}
           </th>
-          <th>Type</th>
+          <th>Loại</th>
           <th>
             {% set size_url = result.sort_urls.get("size") %}
-            {% if size_url %}<a href="#" hx-get="{{ size_url }}" hx-target="#tab-content" hx-swap="innerHTML">Size{% if result.sort == "size" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Size{% endif %}
+            {% if size_url %}<a href="#" hx-get="{{ size_url }}" hx-target="#tab-content" hx-swap="innerHTML">Kích thước{% if result.sort == "size" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Kích thước{% endif %}
           </th>
           <th class="num">MFT</th>
           <th>
             {% set mod_url = result.sort_urls.get("modified") %}
-            {% if mod_url %}<a href="#" hx-get="{{ mod_url }}" hx-target="#tab-content" hx-swap="innerHTML">Modified (UTC){% if result.sort == "modified" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Modified (UTC){% endif %}
+            {% if mod_url %}<a href="#" hx-get="{{ mod_url }}" hx-target="#tab-content" hx-swap="innerHTML">Sửa đổi (UTC){% if result.sort == "modified" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Sửa đổi (UTC){% endif %}
           </th>
           <th>
             {% set created_url = result.sort_urls.get("created") %}
-            {% if created_url %}<a href="#" hx-get="{{ created_url }}" hx-target="#tab-content" hx-swap="innerHTML">Created (UTC){% if result.sort == "created" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Created (UTC){% endif %}
+            {% if created_url %}<a href="#" hx-get="{{ created_url }}" hx-target="#tab-content" hx-swap="innerHTML">Tạo lúc (UTC){% if result.sort == "created" %} {{ "↑" if result.sort_dir == "asc" else "↓" }}{% endif %}</a>{% else %}Tạo lúc (UTC){% endif %}
           </th>
-          <th>Status</th>
-          <th>Actions</th>
+          <th>Trạng thái</th>
+          <th>Hành động</th>
         </tr>
       </thead>
       <tbody>
@@ -61,9 +60,9 @@
           <td class="nowrap">{{ entry.created_time or "" }}</td>
           <td class="nowrap">
             {% if entry.deleted %}
-              <span class="badge deleted">DELETED / UNALLOCATED</span>
+              <span class="badge deleted">ĐÃ XÓA / CHƯA CẤP PHÁT</span>
             {% else %}
-              <span class="badge ok">allocated</span>
+              <span class="badge ok">đã cấp phát</span>
             {% endif %}
           </td>
           <td class="nowrap">
@@ -71,19 +70,19 @@
             <div class="entry-actions">
               {% if mode in ("search", "deleted") %}
               <button type="button" class="link" data-reveal-entry="{{ entry.id }}"
-                      title="Open Browse and reveal this node in the tree">Reveal in tree</button>
+                      title="Mở Duyệt tệp và hiển thị nút này trong cây">Hiển thị trong cây</button>
               {% endif %}
               <button type="button" class="link"
                       hx-get="/evidence/{{ evidence_id }}/stat/{{ entry.inode }}"
-                      hx-target="#detail" hx-swap="innerHTML">Metadata</button>
+                      hx-target="#detail" hx-swap="innerHTML">Siêu dữ liệu</button>
               <button type="button" class="link"
                       hx-get="/evidence/{{ evidence_id }}/entries/{{ entry.id }}/triage/panel"
                       hx-target="#detail" hx-swap="innerHTML"
-                      title="Run read-only static triage on an extracted copy">Triage</button>
+                      title="Chạy phân tích tĩnh chỉ đọc trên bản sao trích xuất">Phân tích tĩnh</button>
               <button type="button" class="link"
                       hx-get="/evidence/{{ evidence_id }}/stat/{{ entry.inode }}?focus=extract"
                       hx-target="#detail" hx-swap="innerHTML"
-                      title="Open metadata and the explicit extract form">Extract…</button>
+                      title="Mở siêu dữ liệu và biểu mẫu trích xuất">Trích xuất…</button>
             </div>
             {% else %}
             <span class="muted">n/a</span>
@@ -99,16 +98,16 @@
     {% if result.prev_url %}
     <button type="button" class="tab"
             hx-get="{{ result.prev_url }}" hx-target="#tab-content"
-            hx-swap="innerHTML">&larr; Previous</button>
+            hx-swap="innerHTML">&larr; Trước</button>
     {% endif %}
-    <span class="muted">Page {{ result.page }} of {{ result.pages or 1 }}</span>
+    <span class="muted">Trang {{ result.page }}/{{ result.pages or 1 }}</span>
     {% if result.next_url %}
     <button type="button" class="tab"
             hx-get="{{ result.next_url }}" hx-target="#tab-content"
-            hx-swap="innerHTML">Next &rarr;</button>
+            hx-swap="innerHTML">Tiếp &rarr;</button>
     {% endif %}
   </div>
   {% else %}
-  <p class="muted">No matching entries.</p>
+  <p class="muted">Không có mục phù hợp.</p>
   {% endif %}
 </div>

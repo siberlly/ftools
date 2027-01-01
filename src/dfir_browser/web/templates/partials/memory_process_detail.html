@@ -1,0 +1,89 @@
+<div class="card memory-detail-card">
+  <div class="detail-head">
+    <div>
+      <h2>Chi tiết tiến trình</h2>
+      {% if data %}<p class="muted small-note">Tác vụ <code>{{ data.job_id }}</code> · trạng thái {{ data.analysis_status }} · identity is PID + offset where available.</p>{% endif %}
+    </div>
+  </div>
+  {% if error %}
+  <div class="alert error" role="alert">{{ error }}</div>
+  {% elif data %}
+    {% set process = data.process %}
+    <dl class="memory-facts">
+      <div><dt>Khóa tiến trình</dt><dd><code>{{ process.process_key }}</code></dd></div>
+      <div><dt>PID / PPID</dt><dd>{{ process.pid if process.pid is not none else "—" }} / {{ process.ppid if process.ppid is not none else "—" }}</dd></div>
+      <div><dt>Tên tiến trình</dt><dd>{{ process.image_name or "—" }}</dd></div>
+      <div><dt>Offset bộ nhớ</dt><dd><code>{{ process.offset or "—" }}</code></dd></div>
+      <div><dt>Plugin nguồn</dt><dd><code>{{ process.plugin_id }}</code></dd></div>
+      <div><dt>Phiên / Luồng / Handle</dt><dd>{{ process.session_id if process.session_id is not none else "—" }} / {{ process.threads if process.threads is not none else "—" }} / {{ process.handles if process.handles is not none else "—" }}</dd></div>
+      <div><dt>Thời gian tạo</dt><dd>{{ process.create_time or "—" }}</dd></div>
+      <div><dt>Thời gian thoát</dt><dd>{{ process.exit_time or "—" }}</dd></div>
+      <div><dt>Wow64</dt><dd>{{ "yes" if process.wow64 else ("no" if process.wow64 is not none and process.wow64 == 0 else "—") }}</dd></div>
+      <div><dt>Đường dẫn</dt><dd>{{ process.path or "—" }}</dd></div>
+      <div><dt>Cây depth / parent</dt><dd>{{ process.tree_depth }} / <code>{{ process.parent_process_key or process.parent_offset or "—" }}</code></dd></div>
+    </dl>
+    {% if data.match_count and data.match_count > 1 %}
+    <div class="alert warn" role="status">
+      <strong>Khớp nhiều tiến trình ứng viên.</strong> PID reuse is possible; use PID + offset/process_key.
+      <ul>{% for candidate in data.candidates %}<li><code>{{ candidate.process_key }}</code> · {{ candidate.plugin_id }} · {{ candidate.image_name }} · offset {{ candidate.offset }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if data.warnings %}
+    <div class="alert warn" role="status"><ul>{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>
+    {% endif %}
+
+    <h3>Dòng lệnh</h3>
+    {% if data.cmdline %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>PID</th><th>Tiến trình</th><th>Đối số</th></tr></thead><tbody>
+      {% for item in data.cmdline %}<tr><td>{{ item.pid if item.pid is not none else "—" }}</td><td>{{ item.process_name or "—" }}</td><td>{{ item.data.get('args') or "—" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không tìm thấy bản ghi cmdline (windows.cmdline có thể chưa chạy hoặc PID không khớp).</p>{% endif %}
+
+    <h3>Kết nối mạng</h3>
+    {% if data.network %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Giao thức</th><th>Cục bộ</th><th>Bên ngoài</th><th>Trạng thái</th><th>Tạo lúc</th></tr></thead><tbody>
+      {% for item in data.network %}<tr><td>{{ item.proto or "—" }}</td><td><code>{{ item.local_addr }}:{{ item.local_port }}</code></td><td><code>{{ item.foreign_addr }}:{{ item.foreign_port }}</code></td><td>{{ item.state or "—" }}</td><td>{{ item.created or "—" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không có bản ghi mạng khớp PID này.</p>{% endif %}
+
+    <h3>DLLs ({{ data.dlls|length }})</h3>
+    {% if data.dlls %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Tên</th><th>Base</th><th>Kích thước</th><th>Đường dẫn</th><th>Thời gian tải</th></tr></thead><tbody>
+      {% for item in data.dlls %}<tr><td>{{ item.data.get('name') or "—" }}</td><td><code>{{ item.data.get('base') or "—" }}</code></td><td><code>{{ item.data.get('size') or "—" }}</code></td><td>{{ item.data.get('path') or "—" }}</td><td>{{ item.data.get('load_time') or "—" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không có bản ghi DLL khớp PID này (hãy chạy windows.dlllist).</p>{% endif %}
+
+    <h3>Handles ({{ data.handles|length }})</h3>
+    {% if data.handles %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Loại</th><th>Tên</th><th>Handle</th><th>Truy cập</th><th>Offset</th></tr></thead><tbody>
+      {% for item in data.handles %}<tr><td>{{ item.data.get('type') or "—" }}</td><td>{{ item.data.get('name') or "—" }}</td><td><code>{{ item.data.get('handle_value') or "—" }}</code></td><td><code>{{ item.data.get('granted_access') or "—" }}</code></td><td><code>{{ item.data.get('offset') or "—" }}</code></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không có bản ghi handle khớp PID này (hãy chạy windows.handles).</p>{% endif %}
+
+    <h3>VAD regions ({{ data.vad_regions|length }})</h3>
+    {% if data.vad_regions %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Bắt đầu VPN</th><th>Kết thúc VPN</th><th>Thẻ</th><th>Bảo vệ</th><th>Commit</th><th>Riêng</th><th>Tệp</th></tr></thead><tbody>
+      {% for item in data.vad_regions %}<tr><td><code>{{ item.data.get('start_vpn') or "—" }}</code></td><td><code>{{ item.data.get('end_vpn') or "—" }}</code></td><td>{{ item.data.get('tag') or "—" }}</td><td>{{ item.data.get('protection') or "—" }}</td><td>{{ item.data.get('commit_charge') if item.data.get('commit_charge') is not none else "—" }}</td><td>{{ item.data.get('private_memory') if item.data.get('private_memory') is not none else "—" }}</td><td>{{ item.data.get('file') or "—" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không có bản ghi VAD khớp PID này (hãy chạy windows.vadinfo).</p>{% endif %}
+
+    <h3>Malfind candidates ({{ data.malfind|length }})</h3>
+    {% if data.malfind %}
+    <div class="table-wrap"><table class="listing compact"><thead><tr><th>Bắt đầu VPN</th><th>Kết thúc VPN</th><th>Bảo vệ</th><th>Ghi chú</th><th>Hexdump</th></tr></thead><tbody>
+      {% for item in data.malfind %}<tr><td><code>{{ item.data.get('start_vpn') or "—" }}</code></td><td><code>{{ item.data.get('end_vpn') or "—" }}</code></td><td>{{ item.data.get('protection') or "—" }}</td><td>{{ item.data.get('notes') or "—" }}</td><td><pre class="memory-json">{{ item.data.get('hexdump') or "" }}</pre></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="muted small-note">Không có bản ghi malfind khớp PID này (hãy chạy windows.malfind).</p>{% endif %}
+
+    <h3>Related findings ({{ data.findings|length }})</h3>
+    {% if data.findings %}
+    <ul class="small-note">
+      {% for finding in data.findings %}<li><strong>{{ finding.title }}</strong> ({{ finding.severity }} / {{ finding.confidence }} / {{ finding.classification }}) — {{ finding.reason }} <em>{{ finding.limitations }}</em></li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted small-note">Không có phát hiện nào tham chiếu tiến trình này.</p>{% endif %}
+
+    <section class="metadata-card">
+      <h3>Giới hạn</h3>
+      <ul class="small-note">{% for limitation in data.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+    </section>
+  {% endif %}
+</div>

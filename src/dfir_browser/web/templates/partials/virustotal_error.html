@@ -3,7 +3,7 @@
      role="alert">
   <strong>
     {% if code == "virustotal_not_configured" %}
-      VirusTotal is not configured.
+      VirusTotal chưa được cấu hình.
     {% elif code == "virustotal_invalid_key" %}
       VirusTotal rejected the API key.
     {% elif code == "virustotal_forbidden" %}
@@ -29,6 +29,6 @@
   <p class="small-note">Retry after about {{ vt_error.details.retry_after }} seconds.</p>
   {% endif %}
   <p class="small-note muted">
-    No evidence file was uploaded. Static triage and browsing are unaffected.
+    Không có tệp bằng chứng nào được tải lên. Phân tích tĩnh và duyệt nội dung không bị ảnh hưởng.
   </p>
 </div>

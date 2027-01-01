@@ -396,6 +396,8 @@ class FilePreviewService:
             )
 
     def resolve_entry(self, record, entry_id: Any):
+        if getattr(record,'evidence_kind','disk')=='memory':
+            raise PreviewRejected('This source is not a filesystem; select an indexed filesystem entry or supported attachment',code='source_kind_unsupported')
         entry = self.indexer.tree_entry(record, validate_entry_id(entry_id))
         if entry.entry_type != "file":
             raise PreviewRejected(
@@ -462,8 +464,17 @@ class FilePreviewService:
             if data.get("size") is not None and int(data["size"]) != info.st_size:
                 continue
             sha256 = data.get("sha256")
-            verify_limit = int(self.settings.preview_verify_hash_bytes)
-            if sha256 and info.st_size <= verify_limit:
+            stored_stat = data.get("working_copy_stat") or {}
+            stat_fingerprint_matches = (
+                int(stored_stat.get("size", -1)) == info.st_size
+                and int(stored_stat.get("mtime_ns", -1)) == info.st_mtime_ns
+                and int(stored_stat.get("ctime_ns", -1)) == info.st_ctime_ns
+            )
+            # Large copies are never trusted on size alone.  If the recorded
+            # stat fingerprint is missing or changed, hash the complete file
+            # regardless of the legacy 8 MiB threshold (which is now only used
+            # as a fast-path bound for provenance-less legacy copies).
+            if sha256 and not stat_fingerprint_matches:
                 digest = hashlib.sha256()
                 try:
                     with open(resolved, "rb") as handle:
@@ -1115,6 +1126,18 @@ class FilePreviewService:
                          details={"entry_id": entry.id, "cursor": cursor,
                                   "limit": limit, "rows": len(result["rows"])})
         return {"trust": TRUST_LABEL, "entry_id": entry.id, **result}
+
+    def log_path(self, record, entry_id: Any) -> tuple[Path, Any]:
+        """Resolve a regular evidence file to its validated read-only working copy."""
+        entry = self.resolve_entry(record, entry_id)
+        if str(entry.fls_type or "").startswith("l"):
+            target, note = self._follow_symlink(record, entry)
+            if target is None:
+                raise PreviewRejected(note or "Symbolic link target is unresolved",
+                    code="preview_symlink_unresolved",
+                    details={"entry_id":entry.id,"path":entry.full_path,"resolution":note})
+            entry = target
+        return self._ensure_copy(record, entry).path, entry
 
     def pcap_path(self, record, entry_id: Any) -> tuple[Path, Any]:
         """Return a validated extracted capture and its indexed entry."""

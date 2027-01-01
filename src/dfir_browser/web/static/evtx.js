@@ -40,7 +40,7 @@
         }
       })
       .catch(function (err) {
-        container.textContent = "Could not load this view: " + err.message;
+        container.textContent = "Không thể tải nội dung này: " + err.message;
       });
   }
 
@@ -132,7 +132,7 @@
     params.set("page", target.getAttribute("data-evtx-page"));
     var action = form.getAttribute("hx-get") || form.getAttribute("action");
     loadInto(resultsRegion(), action + "?" + params.toString());
-    clearDetail("Page changed; choose an event again.");
+    clearDetail("Trang đã thay đổi; hãy chọn lại sự kiện.");
     var region = resultsRegion();
     if (region) region.scrollIntoView({ block: "nearest" });
   }
@@ -181,7 +181,20 @@
       results.setAttribute("data-log-id", root.getAttribute("data-log-id") || "");
     }
     clearDetail("Choose an event to see its detail.");
+    openCitedRecord();
   }
+
+  function openCitedRecord() {
+    var host = document.querySelector("[data-evtx-initial-record]");
+    if (!host || !currentLog() || !resultsRegion() || !resultsRegion().querySelector(".evtx-events-result") || !/^\d+$/.test(host.dataset.evtxInitialRecord || "")) return;
+    var recordId = host.dataset.evtxInitialRecord;
+    delete host.dataset.evtxInitialRecord;
+    loadInto(detailRegion(), "/event-logs/" + encodeURIComponent(currentLog()) + "/events/" + recordId);
+  }
+
+  document.addEventListener("htmx:afterSettle", function (event) {
+    if (event.target && event.target.id === "evtx-results") openCitedRecord();
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot);

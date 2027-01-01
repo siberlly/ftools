@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
@@ -240,7 +241,7 @@ class Settings:
     index_page_size_default: int = 100
     index_page_size_max: int = 500
     index_fls_command: tuple[str, ...] = ("fls",)
-    index_scanner_version: str = "fls-r-p-l-v1"
+    index_scanner_version: str = "fls-r-p-l-v2"
     triage_db_path: Path | None = None
     triage_profile_version: str = "static-triage-v1"
     triage_max_file_size: int = 256 * 1024 * 1024
@@ -320,6 +321,11 @@ class Settings:
     credential_reveal_enabled: bool = False
     credential_reveal_max_records: int = 5_000
     credential_reveal_max_chars: int = 4_096
+    credential_reveal_export_ttl_seconds: int = 3_600
+    ewfverify_enabled: bool = False
+    ewfverify_timeout: float = 7_200.0
+    ewfverify_command: tuple[str, ...] = ("ewfverify",)
+    derived_retention_seconds: int = 30 * 24 * 3600
     preview_default_limit: int = 64 * 1024
     preview_max_bytes: int = 1024 * 1024
     preview_text_max_lines: int = 10_000
@@ -348,9 +354,38 @@ class Settings:
     port: int = 8080
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "testserver")
     allowed_origins: tuple[str, ...] = ()
+    auth_mode: str = "none"
+    auth_username: str = ""
+    auth_password: str = ""
+    trusted_proxy_ips: tuple[str, ...] = ()
+    proxy_user_header: str = "X-Remote-User"
+    csrf_mode: str = "full"
     secret_key_path: Path | None = None
     audit_log_path: Path | None = None
     debug_raw: bool = False
+    memory_db_path: Path | None = None
+    memory_vol_command: tuple[str, ...] = ("vol",)
+    memory_vol_command_explicit: bool = False
+    memory_vol_path: Path | None = None
+    project_root: Path | None = None
+    auto_live: bool = False
+    live_request_hook_path: Path | None = None
+    memory_parser_version: str = "memory-forensics-v1"
+    memory_plugin_timeout: float = 300.0
+    memory_max_output_bytes: int = 16 * 1024 * 1024
+    memory_max_records: int = 50_000
+    memory_max_plugins: int = 32
+    memory_max_concurrent_jobs: int = 1
+    memory_max_queued_jobs: int = 4
+    memory_page_size_default: int = 100
+    memory_page_size_max: int = 500
+    memory_max_query_length: int = 256
+    memory_max_findings: int = 2_000
+    memory_symbol_dir: Path | None = None
+    memory_cache_dir: Path | None = None
+    memory_allow_symbol_download: bool = False
+    memory_require_pinned_version: bool = False
+    live_db_path: Path | None = None
 
     def secret_key_file(self) -> Path:
         return self.secret_key_path or (self.var_dir / "secret.key")
@@ -360,6 +395,20 @@ class Settings:
 
     def index_database(self) -> Path:
         return self.index_db_path or (self.var_dir / "index" / "filesystem.db")
+
+    def memory_database(self) -> Path:
+        return self.memory_db_path or (self.var_dir / "cases" / "memory.db")
+
+    def live_investigation_database(self) -> Path:
+        return self.live_db_path or (
+            self.var_dir / "cases" / "live_investigation.db"
+        )
+
+    def memory_symbol_directory(self) -> Path:
+        return self.memory_symbol_dir or (self.var_dir / "memory" / "symbols")
+
+    def memory_cache_directory(self) -> Path:
+        return self.memory_cache_dir or (self.var_dir / "memory" / "cache")
 
     def triage_database(self) -> Path:
         return self.triage_db_path or (self.var_dir / "cases" / "triage.db")
@@ -441,6 +490,27 @@ class Settings:
                 "http://testserver",
             )
 
+        auth_mode = os.environ.get("DFIR_AUTH_MODE", "none").strip().lower()
+        if auth_mode not in {"none", "basic", "proxy"}:
+            raise ConfigurationError(
+                "DFIR_AUTH_MODE must be one of: none, basic, proxy"
+            )
+        auth_username = os.environ.get("DFIR_AUTH_USER", "")
+        auth_password = os.environ.get("DFIR_AUTH_PASSWORD", "")
+        trusted_proxy_ips = tuple(
+            item.strip()
+            for item in os.environ.get("DFIR_TRUSTED_PROXY_IPS", "").split(",")
+            if item.strip()
+        )
+        proxy_user_header = (
+            os.environ.get("DFIR_PROXY_USER_HEADER", "X-Remote-User").strip()
+            or "X-Remote-User"
+        )
+        csrf_mode = os.environ.get("DFIR_CSRF_MODE", "full").strip().lower()
+        if csrf_mode not in {"full", "off", "origin_only", "token_only"}:
+            raise ConfigurationError(
+                "DFIR_CSRF_MODE must be one of: full, off, origin_only, token_only"
+            )
         secret_key_path = Path(
             os.environ.get(
                 "DFIR_SECRET_KEY_FILE", str(var_dir / "secret.key")
@@ -495,6 +565,43 @@ class Settings:
                 "DFIR_BROWSER_DB", str(var_dir / "cases" / "browser_artifacts.db")
             )
         ).expanduser().resolve()
+        memory_db_env = os.environ.get("DFIR_MEMORY_DB")
+        memory_db_path = (
+            Path(memory_db_env).expanduser().resolve() if memory_db_env else None
+        )
+        memory_vol_env_present = bool(os.environ.get("DFIR_MEMORY_VOL_COMMAND"))
+        memory_vol_raw = os.environ.get("DFIR_MEMORY_VOL_COMMAND", "vol").strip()
+        memory_vol_command = tuple(shlex.split(memory_vol_raw)) if memory_vol_raw else ("vol",)
+        if not memory_vol_command:
+            raise ConfigurationError("DFIR_MEMORY_VOL_COMMAND must not be empty")
+        memory_vol_path_env = os.environ.get("DFIR_MEMORY_VOL_PATH")
+        memory_vol_path = (
+            Path(memory_vol_path_env).expanduser().resolve()
+            if memory_vol_path_env
+            else None
+        )
+        project_root_env = os.environ.get("DFIR_PROJECT_ROOT")
+        project_root = (
+            Path(project_root_env).expanduser().resolve()
+            if project_root_env
+            else None
+        )
+        live_hook_env = os.environ.get("DFIR_LIVE_REQUEST_HOOK")
+        live_request_hook_path = (
+            Path(live_hook_env).expanduser().resolve() if live_hook_env else None
+        )
+        memory_symbol_env = os.environ.get("DFIR_MEMORY_SYMBOL_DIR")
+        memory_symbol_dir = (
+            Path(memory_symbol_env).expanduser().resolve()
+            if memory_symbol_env
+            else None
+        )
+        memory_cache_env = os.environ.get("DFIR_MEMORY_CACHE_DIR")
+        memory_cache_dir = (
+            Path(memory_cache_env).expanduser().resolve()
+            if memory_cache_env
+            else None
+        )
         index_page_size_default = _int_env("DFIR_INDEX_PAGE_SIZE_DEFAULT", 100)
         index_page_size_max = _int_env("DFIR_INDEX_MAX_PAGE_SIZE", 500)
         if index_page_size_default > index_page_size_max:
@@ -524,7 +631,7 @@ class Settings:
             index_page_size_default=index_page_size_default,
             index_page_size_max=index_page_size_max,
             index_scanner_version=os.environ.get(
-                "DFIR_INDEX_SCANNER_VERSION", "fls-r-p-l-v1"
+                "DFIR_INDEX_SCANNER_VERSION", "fls-r-p-l-v2"
             ),
             triage_db_path=triage_db_path,
             triage_profile_version=os.environ.get(
@@ -674,12 +781,56 @@ class Settings:
                 "DFIR_BROWSER_MAX_QUERY_LENGTH", 256
             ),
             browser_batch_size=_int_env("DFIR_BROWSER_BATCH_SIZE", 500),
+            memory_db_path=memory_db_path,
+            memory_vol_command=memory_vol_command,
+            memory_vol_command_explicit=memory_vol_env_present,
+            memory_vol_path=memory_vol_path,
+            project_root=project_root,
+            auto_live=_bool_env("DFIR_AUTO_LIVE", False),
+            live_request_hook_path=live_request_hook_path,
+            memory_parser_version=os.environ.get(
+                "DFIR_MEMORY_PARSER_VERSION", "memory-forensics-v1"
+            ),
+            memory_plugin_timeout=_float_env("DFIR_MEMORY_PLUGIN_TIMEOUT", 300.0),
+            memory_max_output_bytes=_int_env(
+                "DFIR_MEMORY_MAX_OUTPUT_BYTES", 16 * 1024 * 1024
+            ),
+            memory_max_records=_int_env("DFIR_MEMORY_MAX_RECORDS", 50_000),
+            memory_max_plugins=_int_env("DFIR_MEMORY_MAX_PLUGINS", 32),
+            memory_max_concurrent_jobs=_int_env(
+                "DFIR_MEMORY_MAX_CONCURRENT_JOBS", 1
+            ),
+            memory_max_queued_jobs=_int_env("DFIR_MEMORY_MAX_QUEUED_JOBS", 4),
+            memory_page_size_default=_int_env(
+                "DFIR_MEMORY_PAGE_SIZE_DEFAULT", 100
+            ),
+            memory_page_size_max=_int_env("DFIR_MEMORY_PAGE_SIZE_MAX", 500),
+            memory_max_query_length=_int_env(
+                "DFIR_MEMORY_MAX_QUERY_LENGTH", 256
+            ),
+            memory_max_findings=_int_env("DFIR_MEMORY_MAX_FINDINGS", 2_000),
+            memory_symbol_dir=memory_symbol_dir,
+            memory_cache_dir=memory_cache_dir,
+            memory_allow_symbol_download=_bool_env(
+                "DFIR_MEMORY_ALLOW_SYMBOL_DOWNLOAD", False
+            ),
+            memory_require_pinned_version=_bool_env(
+                "DFIR_MEMORY_REQUIRE_PINNED_VERSION", False
+            ),
             credential_reveal_enabled=_bool_env("DFIR_CREDENTIAL_REVEAL", False),
             credential_reveal_max_records=_int_env(
                 "DFIR_CREDENTIAL_REVEAL_MAX_RECORDS", 5_000
             ),
             credential_reveal_max_chars=_int_env(
                 "DFIR_CREDENTIAL_REVEAL_MAX_CHARS", 4_096
+            ),
+            credential_reveal_export_ttl_seconds=_int_env(
+                "DFIR_CREDENTIAL_REVEAL_EXPORT_TTL", 3_600
+            ),
+            ewfverify_enabled=_bool_env("DFIR_ENABLE_EWFVERIFY", False),
+            ewfverify_timeout=_float_env("DFIR_EWFVERIFY_TIMEOUT", 7_200.0),
+            derived_retention_seconds=_int_env(
+                "DFIR_DERIVED_RETENTION_SECONDS", 30 * 24 * 3600
             ),
             preview_default_limit=_int_env(
                 "DFIR_PREVIEW_DEFAULT_LIMIT", 64 * 1024
@@ -751,6 +902,12 @@ class Settings:
             port=port,
             allowed_hosts=allowed_hosts,
             allowed_origins=allowed_origins,
+            auth_mode=auth_mode,
+            auth_username=auth_username,
+            auth_password=auth_password,
+            trusted_proxy_ips=trusted_proxy_ips,
+            proxy_user_header=proxy_user_header,
+            csrf_mode=csrf_mode,
             secret_key_path=secret_key_path,
             audit_log_path=audit_log_path,
             debug_raw=_bool_env("DFIR_DEBUG_RAW", False),

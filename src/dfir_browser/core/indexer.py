@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from .audit import AuditLogger, correlation_scope, get_correlation_id
 from .command import CommandRunner, sanitize_argv, terminate_process_group
 from .config import Settings
 from .evidence import EvidenceService
+from .filesystem import root_inode_for_layout
 from .index_models import (
     INDEX_SCHEMA_VERSION,
     DeletedFilesQuery,
@@ -29,6 +31,8 @@ from .index_models import (
     IndexStatus,
     IndexStaleError,
     InvalidPageError,
+    InvalidPageSizeError,
+    InvalidSearchQueryError,
     PaginatedEntries,
     TreePage,
     TreeAncestors,
@@ -42,7 +46,12 @@ from .index_models import (
 )
 from .index_store import IndexStore
 from .models import DirEntry, DirectoryListing
-from .parsers import FlsLineError, ParsedIndexLine, parse_fls_index_line
+from .parsers import (
+    FlsLineError,
+    FlsUnresolvedLine,
+    ParsedIndexLine,
+    parse_fls_index_line,
+)
 
 logger = logging.getLogger("dfir_browser.indexer")
 
@@ -69,6 +78,7 @@ class _ScanOutcome:
     entries_seen: int
     entries_indexed: int
     parse_errors: int
+    unresolved: int
     deleted_files: int
     deleted_directories: int
     allocated_files: int
@@ -198,6 +208,7 @@ class FilesystemIndexer:
         stale = not self._identity_matches(row, expected)
         status = str(row.get("status") or "pending")
         parse_errors = int(row.get("parse_errors") or 0)
+        unresolved = int(row.get("unresolved") or 0)
         queryable = (
             not stale and status in {"ready", "incomplete"}
         )
@@ -205,6 +216,7 @@ class FilesystemIndexer:
             not stale
             and status == "ready"
             and parse_errors == 0
+            and unresolved == 0
         )
         if stale:
             warning = (
@@ -226,14 +238,30 @@ class FilesystemIndexer:
             seen = int(row.get("entries_seen") or 0)
             indexed = int(row.get("entries_indexed") or 0)
             code = str(row.get("error_code") or "")
-            if parse_errors and seen:
-                percent = parse_errors * 100.0 / seen
-                warning = (
-                    f"Filesystem index is incomplete: {parse_errors} of {seen} "
-                    f"entries could not be parsed ({percent:.4f}%). "
-                    f"{indexed} entries are searchable; the skipped lines are "
-                    "listed below."
-                )
+            if (parse_errors or unresolved) and seen:
+                percent = (parse_errors + unresolved) * 100.0 / seen
+                if parse_errors and unresolved:
+                    warning = (
+                        f"Filesystem index is incomplete: {parse_errors} of {seen} "
+                        f"entries could not be parsed and {unresolved} line(s) "
+                        f"were unresolved ({percent:.4f}%). {indexed} entries are "
+                        "searchable; raw parse/unresolved records are listed below."
+                    )
+                elif parse_errors:
+                    warning = (
+                        f"Filesystem index is incomplete: {parse_errors} of {seen} "
+                        f"entries could not be parsed ({percent:.4f}%). "
+                        f"{indexed} entries are searchable; the skipped lines are "
+                        "listed below."
+                    )
+                else:
+                    warning = (
+                        f"Filesystem index is incomplete: {unresolved} of {seen} "
+                        f"entries were unresolved (for example a path ending in "
+                        f"'/' with no basename) ({percent:.4f}%). {indexed} "
+                        "entries are searchable; raw unresolved records are "
+                        "retained below."
+                    )
             elif code == "index_entry_limit":
                 warning = (
                     f"Filesystem index stopped at the configured entry limit "
@@ -250,10 +278,10 @@ class FilesystemIndexer:
                     f"Filesystem index is incomplete ({indexed} of {seen} entries "
                     "indexed); some results may be missing."
                 )
-        elif parse_errors:
+        elif parse_errors or unresolved:
             warning = (
-                f"Filesystem index has {parse_errors} parse error(s); some "
-                "results may be missing."
+                f"Filesystem index has {parse_errors} parse error(s) and "
+                f"{unresolved} unresolved line(s); some results may be missing."
             )
         else:
             warning = None
@@ -287,6 +315,7 @@ class FilesystemIndexer:
             entries_seen=int(row.get("entries_seen") or 0),
             entries_indexed=int(row.get("entries_indexed") or 0),
             parse_errors=parse_errors,
+            unresolved=unresolved,
             deleted_files=int(row.get("deleted_files") or 0),
             deleted_directories=int(row.get("deleted_directories") or 0),
             allocated_files=int(row.get("allocated_files") or 0),
@@ -404,6 +433,12 @@ class FilesystemIndexer:
         self, evidence_id: str, rebuild: bool = False
     ) -> IndexStartResult:
         record = self.evidence.get(evidence_id)
+        if getattr(record, "evidence_kind", "disk") == "memory":
+            raise IndexNotReadyError(
+                "memory evidence is not sent to TSK filesystem indexing; use the memory forensics workspace",
+                code="memory_not_indexable",
+                details={"evidence_id": evidence_id},
+            )
         existing = self.status_for_record(record)
         if not rebuild and existing.status == "ready" and not existing.stale:
             return IndexStartResult(
@@ -576,6 +611,7 @@ class FilesystemIndexer:
                     entries_seen=outcome.entries_seen,
                     entries_indexed=outcome.entries_indexed,
                     parse_errors=outcome.parse_errors,
+                    unresolved=outcome.unresolved,
                     deleted_files=outcome.deleted_files,
                     deleted_directories=outcome.deleted_directories,
                     allocated_files=outcome.allocated_files,
@@ -608,6 +644,7 @@ class FilesystemIndexer:
                         "entries_seen": outcome.entries_seen,
                         "entries_indexed": outcome.entries_indexed,
                         "parse_errors": outcome.parse_errors,
+                        "unresolved": outcome.unresolved,
                         "status": outcome.status,
                         "complete": outcome.status == "ready",
                         "rebuild": bool(rebuild),
@@ -628,6 +665,7 @@ class FilesystemIndexer:
                         "entries_seen": outcome.entries_seen,
                         "entries_indexed": outcome.entries_indexed,
                         "parse_errors": outcome.parse_errors,
+                        "unresolved": outcome.unresolved,
                         "deleted_files": outcome.deleted_files,
                         "deleted_directories": outcome.deleted_directories,
                         "duration_ms": round(outcome.duration_ms, 3),
@@ -637,13 +675,14 @@ class FilesystemIndexer:
                 )
                 logger.info(
                     "index scan %s for %s finished status=%s entries_seen=%s "
-                    "entries_indexed=%s parse_errors=%s duration_ms=%.1f",
+                    "entries_indexed=%s parse_errors=%s unresolved=%s duration_ms=%.1f",
                     scan_id,
                     handle.evidence_id,
                     outcome.status,
                     outcome.entries_seen,
                     outcome.entries_indexed,
                     outcome.parse_errors,
+                    outcome.unresolved,
                     outcome.duration_ms,
                 )
         except Exception as exc:
@@ -716,6 +755,7 @@ class FilesystemIndexer:
         entries_seen = 0
         entries_indexed = 0
         parse_errors = 0
+        unresolved = 0
         deleted_files = 0
         deleted_directories = 0
         allocated_files = 0
@@ -723,6 +763,7 @@ class FilesystemIndexer:
         current_path: str | None = None
         entry_batch: list[tuple[Any, ...]] = []
         error_batch: list[tuple[Any, ...]] = []
+        unresolved_batch: list[tuple[Any, ...]] = []
         pending_partial: bytes | None = None
         partial_dropped = False
         limit_reached = False
@@ -747,6 +788,41 @@ class FilesystemIndexer:
                 self.store.insert_parse_errors(error_batch)
                 error_batch.clear()
 
+        def record_unresolved(line: str, exc: FlsUnresolvedLine) -> None:
+            nonlocal unresolved, current_path
+            unresolved += 1
+            meta = exc.metadata
+            raw = line.encode("utf-8", "replace")[
+                : self.settings.index_max_raw_error_bytes
+            ].decode("utf-8", "replace")
+            unresolved_batch.append(
+                (
+                    handle.evidence_id,
+                    scan_id,
+                    line_no,
+                    raw,
+                    str(meta.get("raw_path") or "")[:4096],
+                    str(exc),
+                    meta.get("inode"),
+                    meta.get("sequence"),
+                    meta.get("attribute_id"),
+                    meta.get("fls_type"),
+                    1 if meta.get("allocated") else 0,
+                    1 if meta.get("deleted") else 0,
+                    meta.get("size"),
+                    meta.get("crtime"),
+                    meta.get("mtime"),
+                    meta.get("atime"),
+                    meta.get("ctime"),
+                    1 if meta.get("reallocated") else 0,
+                    utc_now_iso(),
+                )
+            )
+            current_path = str(meta.get("raw_path") or "")[:512]
+            if len(unresolved_batch) >= self.settings.index_batch_size:
+                self.store.insert_unresolved(unresolved_batch)
+                unresolved_batch.clear()
+
         def flush_batches() -> None:
             nonlocal current_path
             if entry_batch:
@@ -755,12 +831,16 @@ class FilesystemIndexer:
             if error_batch:
                 self.store.insert_parse_errors(error_batch)
                 error_batch.clear()
+            if unresolved_batch:
+                self.store.insert_unresolved(unresolved_batch)
+                unresolved_batch.clear()
             self.store.update_progress(
                 handle.evidence_id,
                 scan_id,
                 entries_seen=entries_seen,
                 entries_indexed=entries_indexed,
                 parse_errors=parse_errors,
+                unresolved=unresolved,
                 deleted_files=deleted_files,
                 deleted_directories=deleted_directories,
                 allocated_files=allocated_files,
@@ -776,6 +856,9 @@ class FilesystemIndexer:
             entries_seen += 1
             try:
                 entry: ParsedIndexLine = parse_fls_index_line(line)
+            except FlsUnresolvedLine as exc:
+                record_unresolved(line, exc)
+                return
             except FlsLineError as exc:
                 record_error(line, str(exc))
                 return
@@ -986,6 +1069,15 @@ class FilesystemIndexer:
             status = "incomplete"
             error_code = "parse_errors"
             error_message = f"{parse_errors} fls output line(s) could not be parsed"
+            if unresolved:
+                error_message += f"; {unresolved} line(s) were unresolved"
+        elif unresolved:
+            status = "incomplete"
+            error_code = "unresolved_lines"
+            error_message = (
+                f"{unresolved} fls output line(s) were unresolved "
+                "(path ended with '/' with no basename)"
+            )
         else:
             status = "ready"
             error_code = None
@@ -1002,6 +1094,7 @@ class FilesystemIndexer:
             entries_seen=entries_seen,
             entries_indexed=entries_indexed,
             parse_errors=parse_errors,
+            unresolved=unresolved,
             deleted_files=deleted_files,
             deleted_directories=deleted_directories,
             allocated_files=allocated_files,
@@ -1074,7 +1167,7 @@ class FilesystemIndexer:
             duration_ms=(time.monotonic() - start) * 1000, timed_out=error_code == "index_timeout",
             canceled=handle.stop_event.is_set(), limit_reached=error_code == "index_entry_limit",
             partial_dropped=False, entries_seen=entries_seen, entries_indexed=entries_indexed,
-            parse_errors=0, deleted_files=deleted_files, deleted_directories=deleted_directories, allocated_files=files,
+            parse_errors=0, unresolved=0, deleted_files=deleted_files, deleted_directories=deleted_directories, allocated_files=files,
             allocated_directories=directories, stdout_bytes_seen=0, stderr_bytes_seen=0,
             stderr_truncated=False, stderr_text="", status=status, error_code=error_code,
             error_message=error_message, current_path=current_path)
@@ -1132,6 +1225,7 @@ class FilesystemIndexer:
             "allocated_files": status.allocated_files,
             "allocated_directories": status.allocated_directories,
             "parse_errors": status.parse_errors,
+            "unresolved": status.unresolved,
             "index_complete": status.complete,
             "index_status": status.status,
             "index_stale": status.stale,
@@ -1140,7 +1234,10 @@ class FilesystemIndexer:
     def resolve_directory_path(self, record, inode: int) -> str | None:
         _status, scan_id = self._require_queryable(record)
         return self.store.resolve_directory_path(
-            record.evidence_id, scan_id, inode
+            record.evidence_id,
+            scan_id,
+            inode,
+            root_inode=root_inode_for_layout(record.layout),
         )
 
     def list_directory(
@@ -1163,6 +1260,7 @@ class FilesystemIndexer:
         )
         dir_entries = [
             DirEntry(
+                entry_id=entry.id,
                 name=entry.basename,
                 inode=entry.inode or 0,
                 sequence=entry.sequence,
@@ -1191,11 +1289,15 @@ class FilesystemIndexer:
                 breadcrumb.append(
                     {"name": part, "path": "/".join(accumulated)}
                 )
-        inode = 5
+        root_inode = root_inode_for_layout(record.layout)
+        inode = root_inode
         if normalized_path:
             inode = (
                 self.store.resolve_directory_inode(
-                    record.evidence_id, scan_id, normalized_path
+                    record.evidence_id,
+                    scan_id,
+                    normalized_path,
+                    root_inode=root_inode,
                 )
                 or 0
             )
@@ -1319,6 +1421,8 @@ class FilesystemIndexer:
             record.evidence_id,
             scan_id,
             query=query.query,
+            modified_from=query.modified_from, modified_to=query.modified_to,
+            size_min=query.size_min, size_max=query.size_max,
             exact=query.exact,
             extension=query.extension,
             deleted_only=query.deleted_only,
@@ -1559,6 +1663,111 @@ class FilesystemIndexer:
             "resolvable": True,
             "warning": warning,
             "index_status": status.status,
+        }
+
+    def tree_path(
+        self,
+        record,
+        path: str,
+        *,
+        complete: bool = True,
+        include_deleted: bool = True,
+        directories_only: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Resolve or complete an absolute virtual path using the current index."""
+        _status, scan_id = self._tree_status(record)
+        if not isinstance(path, str) or len(path) > 4096 or "\x00" in path:
+            raise InvalidSearchQueryError(
+                "path must contain at most 4096 characters and no NUL",
+                code="invalid_tree_path",
+            )
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 50
+        ):
+            raise InvalidPageSizeError("path suggestion limit must be between 1 and 50")
+        filesystem = str(record.layout.filesystem or "").upper()
+        windows = filesystem.startswith(("NTFS", "FAT", "EXFAT"))
+        value = path
+        if windows:
+            value = value.replace("\\", "/")
+            if re.match(r"^[A-Za-z]:(?:/|$)", value):
+                value = value[2:]
+        is_directory_path = value.endswith("/") or value.split("/")[-1] in {
+            ".", ".."
+        }
+        components: list[str] = []
+        for part in value.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if components:
+                    components.pop()
+            else:
+                components.append(part)
+        normalized = "/" + "/".join(components)
+        if is_directory_path and components:
+            normalized += "/"
+
+        def resolve(parts: list[str], *, final_directory: bool) -> IndexedEntry | None:
+            parent_id: int | None = None
+            current = None
+            for i, name in enumerate(parts):
+                current = self.store.tree_named_child(
+                    record.evidence_id,
+                    scan_id,
+                    parent_id,
+                    name,
+                    case_insensitive=windows,
+                    include_deleted=include_deleted,
+                    directories_only=i < len(parts) - 1 or final_directory,
+                )
+                parent_id = current.id
+            return current
+
+        if not complete:
+            entry = resolve(
+                components, final_directory=directories_only or is_directory_path
+            )
+            if entry is None:
+                return {"entry_id": 0, "path": "/", "type": "directory"}
+            return {
+                "entry_id": entry.id,
+                "path": "/" + entry.full_path + (
+                    "/" if entry.entry_type == "directory" else ""
+                ),
+                "type": entry.entry_type,
+            }
+
+        parent_parts = components if is_directory_path else components[:-1]
+        prefix = "" if is_directory_path or not components else components[-1]
+        parent = resolve(parent_parts, final_directory=True)
+        rows, has_more = self.store.tree_prefix_children(
+            record.evidence_id,
+            scan_id,
+            parent.id if parent else None,
+            prefix,
+            case_insensitive=windows,
+            include_deleted=include_deleted,
+            directories_only=directories_only,
+            limit=limit,
+        )
+        return {
+            "path": normalized,
+            "suggestions": [
+                {
+                    "entry_id": entry.id,
+                    "path": "/" + entry.full_path + (
+                        "/" if entry.entry_type == "directory" else ""
+                    ),
+                    "name": entry.basename,
+                    "type": entry.entry_type,
+                }
+                for entry in rows
+            ],
+            "has_more": has_more,
         }
 
     def resolve_entry_path(self, record, path: str) -> IndexedEntry:

@@ -44,7 +44,7 @@ def test_triage_panel_requires_index(env) -> None:
         f"/evidence/{EVIDENCE}/entries/{entry_id}/triage/panel"
     )
     assert response.status_code == 200
-    assert "Run static triage" in response.text
+    assert "Chạy phân tích tĩnh" in response.text
     assert "csrf_token" in response.text
 
 
@@ -100,7 +100,7 @@ def test_triage_unknown_job_returns_404(env) -> None:
     client, *_rest = env
     response = client.get("/triage/jobs/tr_0000000000000000")
     assert response.status_code == 404
-    assert "not available" in response.text
+    assert "không khả dụng" in response.text
     bad = client.get("/triage/jobs/../../etc/passwd")
     assert bad.status_code in {404, 400}
 
@@ -182,9 +182,9 @@ def test_file_panel_contains_triage_controls(env) -> None:
     client, services, record, entry_id = env
     panel = client.get(f"/evidence/{EVIDENCE}/entry/{entry_id}")
     assert panel.status_code == 200
-    assert "Static triage" in panel.text
-    assert "Run static triage" in panel.text
-    assert "never executed" in panel.text
+    assert "Phân tích tĩnh" in panel.text
+    assert "Chạy phân tích tĩnh" in panel.text
+    assert "không bao giờ được thực thi" in panel.text
 
 
 def test_entries_table_has_triage_action(env) -> None:

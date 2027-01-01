@@ -2,8 +2,9 @@
 
 A capture is hostile, unordered and may reuse a 4-tuple for many connections.
 This tracker keeps the current generation of a tuple and starts a new session
-when a fresh SYN (without ACK) is observed, when a previous session was reset,
-or when both directions have closed. It never reassembles or decrypts payloads.
+when a fresh SYN (without ACK) is observed. Retransmitted SYNs and teardown ACKs
+stay with the existing generation. Missing handshakes make grouping best effort.
+It never reassembles or decrypts payloads.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ class Session:
     __slots__ = (
         "session_id", "protocol", "a", "b", "first_packet", "last_packet",
         "first_time", "last_time", "packets", "bytes", "direction_packets",
-        "initiator_is_a", "closed", "saw_syn", "saw_fin", "saw_rst",
+        "initiator_is_a", "closed", "saw_syn", "saw_fin", "saw_rst", "syn_seq",
     )
 
     def __init__(self, session_id: int, protocol: str, a: tuple, b: tuple,
@@ -40,6 +41,7 @@ class Session:
         self.saw_syn = False
         self.saw_fin = False
         self.saw_rst = False
+        self.syn_seq = None
 
     def direction(self, src: tuple) -> int:
         return 0 if src == self.a else 1
@@ -70,22 +72,25 @@ class SessionTracker:
 
     def observe(self, protocol: str, src: tuple, dst: tuple, *,
                 packet: int, stamp: float | None,
-                flags: set[str] | None = None) -> Session | None:
+                flags: set[str] | None = None, seq: int | None = None) -> Session | None:
         """Return the session for one packet, creating it when needed."""
-        key = self._base_key(src, dst)
+        key = (protocol, *self._base_key(src, dst))
         session = self._current.get(key)
         flags = flags or set()
         if protocol == "TCP":
             fresh_syn = "SYN" in flags and "ACK" not in flags
             if session is not None:
-                if fresh_syn and session.packets > 0:
-                    session = self._start(key, protocol, src, dst, packet, stamp)
-                elif session.closed and not fresh_syn:
+                retransmitted_syn = (session.saw_syn and not session.closed and
+                                     seq is not None and seq == session.syn_seq and src == session.a)
+                if fresh_syn and session.packets > 0 and not retransmitted_syn:
                     session = self._start(key, protocol, src, dst, packet, stamp)
             if session is None:
                 session = self._start(key, protocol, src, dst, packet, stamp)
+            if session is None:
+                return None
             if fresh_syn:
                 session.saw_syn = True
+                session.syn_seq = seq
                 session.a, session.b = src, dst
                 session.initiator_is_a = True
             if "FIN" in flags:
@@ -96,6 +101,8 @@ class SessionTracker:
         else:
             if session is None:
                 session = self._start(key, protocol, src, dst, packet, stamp)
+        if session is None:
+            return None
         session.packets += 1
         session.last_packet = packet
         if stamp is not None:

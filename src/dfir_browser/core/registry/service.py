@@ -16,6 +16,7 @@ from ..config import Settings
 from ..errors import DFIRError
 from ..filesystem import FilesystemService
 from ..index_store import IndexStore
+from ..job_locks import JobLocks, recover_inactive_jobs
 from ..indexer import FilesystemIndexer
 from ..triage import FileTriageService
 from ..virustotal import VirusTotalError, VirusTotalService
@@ -91,7 +92,13 @@ class RegistryService:
             thread_name_prefix="dfir-registry",
         )
         self.store.ensure_schema()
-        interrupted = self.store.recover_interrupted()
+        self.job_locks = JobLocks(settings.var_dir, "registry")
+        interrupted = recover_inactive_jobs(
+            self.store.list_active_hives(),
+            self.job_locks,
+            self.store.mark_interrupted_hive,
+            "process restarted before the registry index finished",
+        )
         if interrupted:
             logger.warning(
                 "marked %s registry hive(s) interrupted after restart", interrupted
@@ -154,6 +161,8 @@ class RegistryService:
                 candidate.amcache_count = info["amcache_count"]
                 candidate.dirty = info["dirty"]
                 candidate.signature_status = info["signature_status"] or "unverified"
+                candidate.error_code = info.get("error_code")
+                candidate.error_message = info.get("error_message")
                 if info["sensitive"]:
                     candidate.sensitive = True
         candidates.sort(key=lambda item: (item.hive_type, item.path.lower()))
@@ -202,7 +211,7 @@ class RegistryService:
             and not rebuild
             and existing.state in {"ready", "partial"}
             and existing.schema_version == REGISTRY_SCHEMA_VERSION
-            and self._cached_extract_valid(existing)
+            and self._cached_extract_valid(existing, entry)
         ):
             return {
                 "started": False,
@@ -214,7 +223,24 @@ class RegistryService:
             0, int(self.settings.registry_max_queued_jobs)
         )
         with self._lock:
+            running_future = self._futures.get(hive_id)
+            if running_future is not None and not running_future.done():
+                return {
+                    "started": False,
+                    "cached": False,
+                    "hive": existing.to_dict() if existing is not None else None,
+                    "note": "registry index already running in this process",
+                }
+            lock_fd = self.job_locks.try_acquire(hive_id)
+            if lock_fd is None:
+                return {
+                    "started": False,
+                    "cached": False,
+                    "hive": existing.to_dict() if existing is not None else None,
+                    "note": "registry index is already running in another process",
+                }
             if int(self.store.counts()["active"]) >= limit:
+                self.job_locks.release(lock_fd)
                 raise RegistryError(
                     "too many registry index jobs are queued or running",
                     code="registry_queue_full",
@@ -248,20 +274,26 @@ class RegistryService:
         )
         if existing is not None and existing.path == entry.full_path:
             hive.created_at = existing.created_at
-        self.store.upsert_hive(hive)
-        with self._lock:
-            future = self._executor.submit(
-                self._run_index,
-                hive_id,
-                record.evidence_id,
-                entry.id,
-                bool(recover_with_logs),
-                bool(rebuild),
-            )
-            self._futures[hive_id] = future
-            future.add_done_callback(
-                lambda _future, key=hive_id: self._forget(key)
-            )
+        try:
+            self.store.upsert_hive(hive)
+            with self._lock:
+                future = self._executor.submit(
+                    self._run_index,
+                    hive_id,
+                    record.evidence_id,
+                    entry.id,
+                    bool(recover_with_logs),
+                    bool(rebuild),
+                )
+                self._futures[hive_id] = future
+                future.add_done_callback(
+                    lambda _future, key=hive_id, fd=lock_fd: self._finish_job(
+                        key, fd
+                    )
+                )
+        except Exception:
+            self.job_locks.release(lock_fd)
+            raise
         self.audit.event(
             "registry_index_start",
             evidence_id=record.evidence_id,
@@ -285,6 +317,10 @@ class RegistryService:
     def _forget(self, hive_id: str) -> None:
         with self._lock:
             self._futures.pop(hive_id, None)
+
+    def _finish_job(self, hive_id: str, lock_fd: int) -> None:
+        self._forget(hive_id)
+        self.job_locks.release(lock_fd)
 
     def _run_index(
         self,
@@ -523,9 +559,18 @@ class RegistryService:
         except ValueError:
             return path.name
 
-    def _cached_extract_valid(self, hive: RegistryHiveRecord) -> bool:
+    def _cached_extract_valid(
+        self, hive: RegistryHiveRecord, entry=None
+    ) -> bool:
         if not hive.extract_relpath or not hive.sha256:
             return False
+        if entry is not None:
+            if (
+                hive.evidence_id != entry.evidence_id
+                or hive.path != entry.full_path
+                or (hive.inode is not None and hive.inode != entry.inode)
+            ):
+                return False
         try:
             resolved = self._validate_extracted(
                 str(self.settings.var_dir / hive.extract_relpath),

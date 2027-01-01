@@ -176,6 +176,25 @@ class TriageStore:
             )
             return int(cursor.rowcount or 0)
 
+    def list_active_jobs(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT job_id FROM triage_jobs "
+                "WHERE status IN ('queued','running') ORDER BY job_id"
+            ).fetchall()
+            return [str(row["job_id"]) for row in rows]
+
+    def mark_interrupted_job(self, job_id: str, message: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE triage_jobs SET status = 'interrupted', phase = 'complete', "
+                "finished_at = ?, error_code = 'triage_interrupted', "
+                "error_message = ? WHERE job_id = ? "
+                "AND status IN ('queued','running')",
+                (utc_now_iso(), message[:500], job_id),
+            )
+            return bool(cursor.rowcount)
+
     def create_job(self, job: TriageJob) -> None:
         with self._connect() as connection:
             connection.execute(

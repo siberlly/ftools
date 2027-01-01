@@ -10,16 +10,14 @@
     {% endif %}
   </div>
   <p class="muted small-note">
-    Only the hash is sent to VirusTotal. The evidence file and the extracted
-    copy are never uploaded, and no filename, path, case or evidence ID is sent.
-    A lookup uses VirusTotal quota and is never automatic.
+    Chỉ hash được gửi tới VirusTotal. Tệp bằng chứng và bản sao trích xuất không bao giờ được tải lên; không gửi tên tệp, đường dẫn, vụ việc hay ID bằng chứng. Tra cứu tiêu tốn quota VirusTotal và không bao giờ tự động.
   </p>
 
   {% if not status.configured %}
   <div class="alert warn">
-    <strong>VirusTotal is not configured.</strong>
+    <strong>VirusTotal chưa được cấu hình.</strong>
     <a href="/settings/integrations">Configure an API key</a> to enable hash
-    lookups. Static triage still works without it.
+    tra cứu. Phân tích tĩnh vẫn hoạt động khi chưa cấu hình.
   </div>
   {% endif %}
 
@@ -37,7 +35,7 @@
           hx-target="closest .vt-card" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" {% if not status.configured %}disabled{% endif %}>
-        Look up SHA-256 on VirusTotal
+        Tra cứu SHA-256 trên VirusTotal
       </button>
     </form>
     {% if vt_result %}

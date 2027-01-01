@@ -206,8 +206,8 @@ def test_credentials_web_panel_and_api(env):
     )
     assert panel.status_code == 200
     body = panel.text
-    assert "Credential stores" in body
-    assert "metadata only" in body
+    assert "Kho thông tin đăng nhập" in body
+    assert "chỉ metadata" in body
     assert "logins.json" in body
     assert "accounts.example.test" in body
     assert SECRET_PASSWORD not in body
@@ -872,7 +872,7 @@ def test_reveal_web_endpoint_writes_file_not_html(reveal_env):
     )
     assert page.status_code == 200
     token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
-    assert "Decrypt credentials" in page.text
+    assert "Giải mã thông tin đăng nhập" in page.text
 
     response = client.post(
         f"/evidence/{EVIDENCE}/browser/credentials/reveal",
@@ -954,3 +954,62 @@ def test_reveal_csv_export_contains_plaintext_but_neutralizes_formulas(reveal_en
     assert "website" in text.splitlines()[0]
     assert "source_path" in text.splitlines()[0]
 
+
+
+def test_reveal_export_uses_unguessable_token_and_expires(reveal_env):
+    import os
+    import time
+
+    client, services, record, artifact_id = reveal_env
+    page = client.get(
+        f"/evidence/{EVIDENCE}/browser/credentials?artifact_id={artifact_id}"
+    )
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
+    response = client.post(
+        f"/evidence/{EVIDENCE}/browser/credentials/reveal",
+        data={
+            "csrf_token": token,
+            "artifact_id": artifact_id,
+            "format": "csv",
+            "confirm": "yes",
+        },
+    )
+    assert response.status_code == 200
+    match = re.search(r"/credentials/reveal/export/([^\"']+)", response.text)
+    assert match is not None
+    filename = match.group(1)
+    assert re.fullmatch(
+        rf"reveal_{re.escape(EVIDENCE)}_[0-9]{{8}}T[0-9]{{6}}Z_[A-Za-z0-9_-]{{24,64}}\.csv",
+        filename,
+    )
+    # Predictable old-style filenames and tampered tokens are rejected.
+    old_style = f"reveal_{EVIDENCE}_20240101T000000Z.csv"
+    assert client.get(
+        f"/evidence/{EVIDENCE}/browser/credentials/reveal/export/{old_style}"
+    ).status_code in {400, 404}
+    tampered = filename[:-4] + "x.csv"
+    assert client.get(
+        f"/evidence/{EVIDENCE}/browser/credentials/reveal/export/{tampered}"
+    ).status_code in {400, 404}
+    valid = client.get(
+        f"/evidence/{EVIDENCE}/browser/credentials/reveal/export/{filename}"
+    )
+    assert valid.status_code == 200
+    assert valid.headers["cache-control"] == "no-store"
+    assert valid.headers["x-content-type-options"] == "nosniff"
+    export_path = (
+        services.policy.case_exports_dir(record.case_id)
+        / "credentials"
+        / filename
+    )
+    assert export_path.is_file()
+    old = time.time() - 7200
+    os.utime(export_path, (old, old))
+    expired = client.get(
+        f"/evidence/{EVIDENCE}/browser/credentials/reveal/export/{filename}"
+    )
+    assert expired.status_code == 404
+    assert not export_path.exists()
+    audit_text = services.settings.audit_file().read_text(encoding="utf-8")
+    assert "browser_credentials_reveal_download" in audit_text
+    assert SECRET_PASSWORD not in audit_text

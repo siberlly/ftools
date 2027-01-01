@@ -157,6 +157,23 @@ class ShellbagStore:
             )
             return int(cursor.rowcount or 0)
 
+    def list_active_evidence(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT evidence_id FROM shellbag_meta "
+                "WHERE state IN ('queued','running') ORDER BY evidence_id"
+            ).fetchall()
+            return [str(row["evidence_id"]) for row in rows]
+
+    def mark_interrupted_evidence(self, evidence_id: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE shellbag_meta SET state='interrupted', updated_at=? "
+                "WHERE evidence_id = ? AND state IN ('queued','running')",
+                (_now(), evidence_id),
+            )
+            return bool(cursor.rowcount)
+
     def mark_running(self, evidence_id: str) -> None:
         with self._connect() as connection:
             connection.execute(

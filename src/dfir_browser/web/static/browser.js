@@ -31,7 +31,7 @@
       el(
         "p",
         "muted small-note",
-        message || "Choose a record to see its structured fields."
+        message || "Chọn một bản ghi để xem các trường có cấu trúc."
       )
     );
     region.appendChild(placeholder);
@@ -71,6 +71,36 @@
     profiles: "/browser/profiles",
     search: "/browser/search",
   };
+  var TAB_STORAGE_PREFIX = "dfir.browser.tab.";
+
+  function rememberedTab(artifactId) {
+    try {
+      return window.localStorage.getItem(TAB_STORAGE_PREFIX + artifactId);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function rememberTab(artifactId, name) {
+    try {
+      window.localStorage.setItem(TAB_STORAGE_PREFIX + artifactId, name);
+    } catch (err) {
+      /* storage may be disabled; tab switching still works */
+    }
+  }
+
+  function bootExplorer() {
+    var root = explorer();
+    if (!root) return;
+    var artifactId = root.getAttribute("data-artifact-id");
+    var saved = rememberedTab(artifactId);
+    if (!saved || !VIEWS[saved]) return;
+    var target = root.querySelector('[data-browser-tab="' + saved + '"]');
+    if (target && !target.classList.contains("active")) {
+      activateTab(target);
+      openView(saved);
+    }
+  }
 
   function stripInitialLoad(panel) {
     if (!panel || panel.getAttribute("data-load-consumed") === "1") return;
@@ -97,7 +127,7 @@
       panel.setAttribute("aria-labelledby", "btab-" + name);
     }
     clearDetail();
-    loadHtml(region, url, "Could not load " + name);
+    loadHtml(region, url, "Không thể tải " + name);
   }
 
   function activateTab(target) {
@@ -115,8 +145,11 @@
     var tab = event.target.closest("[data-browser-tab]");
     if (tab) {
       event.preventDefault();
+      var name = tab.getAttribute("data-browser-tab");
       activateTab(tab);
-      openView(tab.getAttribute("data-browser-tab"));
+      var rootEl = explorer();
+      if (rootEl) rememberTab(rootEl.getAttribute("data-artifact-id"), name);
+      openView(name);
       return;
     }
 
@@ -132,7 +165,7 @@
       loadHtml(
         region,
         "/browser/records/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id),
-        "Could not load record"
+        "Không thể tải bản ghi"
       );
       return;
     }
@@ -145,9 +178,9 @@
       if (code && navigator.clipboard) {
         navigator.clipboard.writeText(code.textContent || "").then(
           function () {
-            copy.textContent = "Copied";
+            copy.textContent = "Đã sao chép";
             window.setTimeout(function () {
-              copy.textContent = "Copy";
+              copy.textContent = "Sao chép";
             }, 1500);
           },
           function () {}
@@ -156,6 +189,9 @@
       return;
     }
   });
+
+  document.addEventListener("DOMContentLoaded", bootExplorer);
+  document.addEventListener("htmx:afterSettle", bootExplorer);
 
   document.addEventListener("keydown", function (event) {
     var tab = event.target.closest("[data-browser-tab]");
@@ -180,7 +216,10 @@
       event.preventDefault();
       next.focus();
       activateTab(next);
-      openView(next.getAttribute("data-browser-tab"));
+      var nextName = next.getAttribute("data-browser-tab");
+      var rootEl = explorer();
+      if (rootEl) rememberTab(rootEl.getAttribute("data-artifact-id"), nextName);
+      openView(nextName);
     }
   });
 

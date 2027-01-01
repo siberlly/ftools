@@ -42,7 +42,7 @@ def test_index_has_browse_button_and_dialog(env):
     client, allowed, _ = env
     page = client.get("/")
     assert page.status_code == 200
-    assert "Browse…" in page.text
+    assert "Duyệt…" in page.text
     assert 'id="evidence-picker"' in page.text
     assert 'aria-haspopup="dialog"' in page.text
 
@@ -51,7 +51,7 @@ def test_picker_lists_roots(env):
     client, allowed, _ = env
     response = client.get("/picker")
     assert response.status_code == 200
-    assert "Allowed roots" in response.text
+    assert "Thư mục được phép" in response.text
     assert "evidence" in response.text
 
 
@@ -70,7 +70,7 @@ def test_picker_navigates_into_subfolder(env):
     response = client.get("/picker", params={"path": str(allowed / "case")})
     assert response.status_code == 200
     assert "disk.E01" in response.text
-    assert "Parent folder" in response.text
+    assert "Thư mục cha" in response.text
 
 
 def test_picker_rejects_outside_root(env):

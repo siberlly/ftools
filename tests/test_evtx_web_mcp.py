@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import re
 import time
 from pathlib import Path
@@ -128,8 +129,8 @@ def test_event_logs_tab_lists_candidates(env) -> None:
     page = client.get(f"/evidence/{EVIDENCE}/event-logs")
     assert page.status_code == 200
     assert "Security.evtx" in page.text
-    assert "EVTX candidates" in page.text
-    assert "Investigation presets" in page.text
+    assert "Ứng viên EVTX" in page.text
+    assert "Mẫu điều tra" in page.text
     html = client.get(f"/evidence/{EVIDENCE}").text
     assert 'id="tab-event-logs"' in html
     assert html.count('aria-controls="tab-content"') >= 6
@@ -168,7 +169,7 @@ def test_event_explorer_query_detail_raw_context(env) -> None:
     log = index_log(services, record, _calls)
     explorer = client.get(f"/event-logs/{log.log_id}")
     assert explorer.status_code == 200
-    assert 'role="region"' in explorer.text or "Event detail" in explorer.text
+    assert "Chi tiết sự kiện" in explorer.text
 
     query = client.get(
         f"/evidence/{EVIDENCE}/event-logs/query?log_id={log.log_id}"
@@ -180,7 +181,7 @@ def test_event_explorer_query_detail_raw_context(env) -> None:
 
     detail = client.get(f"/event-logs/{log.log_id}/events/1")
     assert detail.status_code == 200
-    assert "message_unavailable" in detail.text
+    assert "không có thông điệp" in detail.text
     assert "EventData" in detail.text
     # Raw XML must not appear unless explicitly requested.
     assert "&lt;Event" not in detail.text
@@ -194,7 +195,85 @@ def test_event_explorer_query_detail_raw_context(env) -> None:
         f"/evidence/{EVIDENCE}/event-logs/summary?log_id={log.log_id}"
     )
     assert summary.status_code == 200
-    assert "By event ID" in summary.text
+    assert "Theo ID sự kiện" in summary.text
+
+
+def test_attachment_evtx_index_read_filter_cache_and_citation(env, monkeypatch):
+    client, services, record, calls = env
+    item = services.cases.add_file("case01", "Security.evtx", io.BytesIO(synthetic_empty_evtx()))
+    base = f"/cases/case01/files/{item['id']}/events"
+    preview = client.get(base.replace('/events', '/preview'), follow_redirects=False)
+    assert preview.status_code == 303 and preview.headers['location'] == base
+    page = client.get(base)
+    assert page.status_code == 200 and 'Lập chỉ mục &amp; đọc sự kiện' in page.text
+    token = CSRF_RE.search(page.text).group(1)
+    response = client.post(base + '/index', data={'csrf_token': token}, headers={'HX-Request': 'true'})
+    assert response.status_code == 200, response.text
+    log_id = services.evtx.case_log_id('case01', item['id'])
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        log = services.evtx.status(log_id)
+        if log.status not in {'queued', 'running'}:
+            break
+        time.sleep(.02)
+    assert log.status == 'ready', log.to_dict()
+    assert log.records_indexed == 3 and log.sha256 == item['sha256']
+    assert not calls  # No disk extraction for attachments.
+    assert services.evtx.start_case_index('case01', item['id'])['cached']
+    explorer = client.get(base)
+    assert base + '/query' in explorer.text and 'data-reveal-entry=' not in explorer.text
+    query = client.get(base + '/query', params={'event_ids': '4688'})
+    assert 'sample.exe' in query.text and 'data-record-id="2"' not in query.text
+    assert '3 matching events' in client.get(base + '/query', params={'computer': 'SYNTHETIC-PC'}).text
+    assert 'No events matched' in client.get(base + '/query', params={'computer': 'missing-host'}).text
+    assert client.get(base + '/query', params={'time_from': 'invalid'}).status_code == 200
+    assert 'ISO 8601' in client.get(base + '/query', params={'time_from': 'invalid'}).text
+    detail = client.get(f'/event-logs/{log_id}/events/1?raw=1')
+    assert '&lt;Event' in detail.text and item['sha256'] in detail.text
+    assert client.get(f'/event-logs/{log_id}/events/2/context').status_code == 200
+    assert 'Theo ID sự kiện' in client.get(base + '/summary').text
+    assert 'data-evtx-initial-record="1"' in client.get(base + '?record_id=1').text
+    monkeypatch.setattr(mcp_server, '_services', services)
+    assert mcp_server.evtx_index_start(case_id='case01', item_id=item['id'])['cached']
+    result = mcp_server.evtx_query_events(case_id='case01', item_id=item['id'], event_ids=[4688])
+    assert result['total'] == 1
+    assert services.platform.catalog.case_file_info('case01', item['id'])['data']['analysis_supported']
+    jobs = services.platform.jobs.job_list(case_id='case01')['data']['items']
+    attachment_job = next(j for j in jobs if j['native_id'] == log_id)
+    assert attachment_job['case_id'] == 'case01' and attachment_job['parameters']['item_id'] == item['id']
+    live = services.live_investigation
+    sid = live.start_session(case_id='case01', objective='Cite attachment event', evidence_ids=[record.evidence_id])['session']['session_id']
+    resolved = live.artifact_detail(sid, {'kind': 'evtx_event', 'log_id': log_id, 'record_id': 1})
+    assert resolved['artifact']['case_id'] == 'case01'
+    assert resolved['artifact']['target_url'] == base + '?record_id=1'
+
+
+def test_attachment_evtx_rejects_wrong_source_and_modified_file(env):
+    from dfir_browser.core.errors import DFIRError
+    client, services, record, calls = env
+    bad = services.cases.add_file('case01', 'invalid.evtx', io.BytesIO(b'not an event log'))
+    with pytest.raises(DFIRError, match='signature|short'):
+        services.evtx.start_case_index('case01', bad['id'])
+    services.cases.create('other', 'Other case')
+    item = services.cases.add_file('other', 'System.evtx', io.BytesIO(synthetic_empty_evtx()))
+    started = services.evtx.start_case_index('other', item['id'])
+    log_id = started['log']['log_id']
+    live = services.live_investigation
+    sid = live.start_session(case_id='case01', objective='Scope test', evidence_ids=[record.evidence_id])['session']['session_id']
+    with pytest.raises(DFIRError):
+        live.artifact_detail(sid, {'kind': 'evtx_event', 'log_id': log_id, 'record_id': 1})
+    assert not live.tool_scope_ok(live.store.get_session(sid), {'log_id': log_id})
+    good = services.cases.add_file('case01', 'System.evtx', io.BytesIO(synthetic_empty_evtx()))
+    path, _ = services.cases.file_for_download('case01', good['id'])
+    data = bytearray(path.read_bytes()); data[-1] ^= 1; path.write_bytes(data)
+    result = services.evtx.start_case_index('case01', good['id'])
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        log = services.evtx.status(result['log']['log_id'])
+        if log.status not in {'queued', 'running'}:
+            break
+        time.sleep(.02)
+    assert log.status == 'failed' and log.error_code == 'evtx_source_changed'
 
 
 def test_query_preset_and_validation(env) -> None:

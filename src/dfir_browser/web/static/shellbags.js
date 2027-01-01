@@ -6,7 +6,7 @@
     if (!path || !navigator.clipboard) return;
     navigator.clipboard.writeText(path).then(function () {
       var previous = button.textContent;
-      button.textContent = "Copied";
+      button.textContent = "Đã sao chép";
       window.setTimeout(function () { button.textContent = previous; }, 1500);
     }, function () {});
   }
@@ -51,7 +51,7 @@
         heading.textContent = "Shellbag detail";
         var note = document.createElement("p");
         note.className = "muted small-note";
-        note.textContent = "Choose a folder or device to see its registry source.";
+        note.textContent = "Chọn thư mục hoặc thiết bị để xem nguồn registry.";
         placeholder.appendChild(heading);
         placeholder.appendChild(note);
         detail.appendChild(placeholder);
